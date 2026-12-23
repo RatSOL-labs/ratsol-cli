@@ -477,6 +477,52 @@ fn every_mutant_is_disproved() {
 }
 
 #[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn a_nested_mapping_is_proved() {
+    let spec = fixture("Nested.spec");
+    let (code, r) = verify_json(
+        &fixture(""),
+        &["Nested.sol", "--spec", spec.to_str().unwrap()],
+    );
+    assert_eq!(r["status"], "PROVED", "{r:#}");
+    assert_eq!(code, 0);
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39, a built ratsol-lean and cvc5 1.5.0"]
+fn a_nested_mapping_mutant_is_disproved() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("NestedBuggy.spec");
+    let text = std::fs::read_to_string(fixture("Nested.spec")).unwrap();
+    std::fs::write(&spec, text.replace("spec Nested {", "spec NestedBuggy {")).unwrap();
+    let (code, r) = verify_json(
+        &fixture(""),
+        &[
+            "NestedBuggy.sol",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--cvc5",
+            &cvc5(),
+        ],
+    );
+    assert_eq!(r["status"], "DISPROVED", "{r:#}");
+    assert_eq!(code, 1);
+    let f = &r["functions"][1];
+    assert_eq!(f["signature"], "clear(address)");
+    let cx = &f["counterexample"];
+    assert_eq!(
+        cx["violation"], "reverts_if does not hold, but the call reverted",
+        "{cx:#}"
+    );
+    // the word that makes it revert is an entry of the inner mapping, at the slot keccak256 gives
+    // for the caller: not the outer mapping's slot 0
+    let storage = cx["storage"].as_array().unwrap();
+    assert_eq!(storage.len(), 1, "{cx:#}");
+    assert_ne!(storage[0]["mapping"], "0", "{cx:#}");
+    assert_ne!(storage[0]["word"], "0", "{cx:#}");
+}
+
+#[test]
 #[ignore = "needs solc 0.8.39, a built ratsol-lean and cvc5 1.5.0"]
 fn the_report_shows_the_counterexample() {
     let dir = tempfile::tempdir().unwrap();
