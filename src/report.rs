@@ -46,7 +46,11 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
             let _ = writeln!(out, "  {status:<9} {}", f.signature);
             for half in &f.open {
                 let n = half.goals.len();
-                let goals = if n == 1 { "1 goal".to_string() } else { format!("{n} goals") };
+                let goals = if n == 1 {
+                    "1 goal".to_string()
+                } else {
+                    format!("{n} goals")
+                };
                 let _ = writeln!(out, "            {}; {goals} left open:", half.requirement);
                 for goal in &half.goals {
                     let _ = writeln!(out, "{}\n", indent(goal, 14));
@@ -61,11 +65,19 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
 
     if let Some(t) = &r.theorem {
         let _ = writeln!(out, "\nTheorem   {}: {}", t.name, t.statement);
-        let axioms = if t.axioms.is_empty() { "none".to_string() } else { t.axioms.join(", ") };
+        let axioms = if t.axioms.is_empty() {
+            "none".to_string()
+        } else {
+            t.axioms.join(", ")
+        };
         let _ = writeln!(out, "Axioms    {axioms}");
     }
     if let Some(c) = &r.compiler {
-        let ir = if c.via_ir { "via IR" } else { "legacy pipeline" };
+        let ir = if c.via_ir {
+            "via IR"
+        } else {
+            "legacy pipeline"
+        };
         let optimizer = if c.optimizer.enabled {
             format!("optimizer on ({} runs)", c.optimizer.runs)
         } else {
@@ -80,10 +92,26 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
 
     let h = &r.hashes;
     let hashes = [
-        ("specification", "sha256", h.specification.as_ref().map(|x| &x.sha256)),
-        ("Yul (irOptimized)", "sha256", h.yul.as_ref().map(|x| &x.sha256)),
-        ("creation bytecode", "keccak256", h.creation_bytecode.as_ref().map(|x| &x.keccak256)),
-        ("runtime bytecode", "keccak256", h.runtime_bytecode.as_ref().map(|x| &x.keccak256)),
+        (
+            "specification",
+            "sha256",
+            h.specification.as_ref().map(|x| &x.sha256),
+        ),
+        (
+            "Yul (irOptimized)",
+            "sha256",
+            h.yul.as_ref().map(|x| &x.sha256),
+        ),
+        (
+            "creation bytecode",
+            "keccak256",
+            h.creation_bytecode.as_ref().map(|x| &x.keccak256),
+        ),
+        (
+            "runtime bytecode",
+            "keccak256",
+            h.runtime_bytecode.as_ref().map(|x| &x.keccak256),
+        ),
     ];
     if hashes.iter().any(|(_, _, v)| v.is_some()) {
         let _ = writeln!(out, "\nHashes");
@@ -149,6 +177,9 @@ mod tests {
     #[test]
     fn reports_an_error_without_empty_sections() {
         let text = render(&OWNER, &VerifyResult::error("no solc found"));
-        assert_eq!(text, "Owner (src/Owner.sol) against spec/Owner.spec: ERROR\n\nno solc found\n");
+        assert_eq!(
+            text,
+            "Owner (src/Owner.sol) against spec/Owner.spec: ERROR\n\nno solc found\n"
+        );
     }
 }

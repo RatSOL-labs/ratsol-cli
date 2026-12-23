@@ -16,7 +16,12 @@ pub fn locate(flag: Option<&Path>, env: Option<PathBuf>) -> Result<PathBuf, Stri
          ratsol-lean built with `lake build ratsol-core`"
             .to_string()
     })?;
-    if !dir.join("Ratsol").join("Verify").join("Main.lean").is_file() {
+    if !dir
+        .join("Ratsol")
+        .join("Verify")
+        .join("Main.lean")
+        .is_file()
+    {
         return Err(format!(
             "{} is not a checkout of ratsol-lean with ratsol-core (no Ratsol/Verify/Main.lean)",
             dir.display()
@@ -85,8 +90,12 @@ pub fn run(lean_dir: &Path, request: &Request) -> Result<String, String> {
             tail(&printed, 30)
         ));
     }
-    std::fs::read_to_string(request.output)
-        .map_err(|e| format!("ratsol-core wrote no result at {}: {e}", request.output.display()))
+    std::fs::read_to_string(request.output).map_err(|e| {
+        format!(
+            "ratsol-core wrote no result at {}: {e}",
+            request.output.display()
+        )
+    })
 }
 
 #[cfg(test)]
@@ -102,8 +111,14 @@ mod tests {
         let main = dir.path().join("Ratsol").join("Verify");
         std::fs::create_dir_all(&main).unwrap();
         std::fs::write(main.join("Main.lean"), "").unwrap();
-        assert_eq!(locate(None, Some(dir.path().to_path_buf())), Ok(dir.path().to_path_buf()));
-        assert_eq!(locate(Some(dir.path()), Some("/elsewhere".into())), Ok(dir.path().to_path_buf()));
+        assert_eq!(
+            locate(None, Some(dir.path().to_path_buf())),
+            Ok(dir.path().to_path_buf())
+        );
+        assert_eq!(
+            locate(Some(dir.path()), Some("/elsewhere".into())),
+            Ok(dir.path().to_path_buf())
+        );
     }
 
     #[test]

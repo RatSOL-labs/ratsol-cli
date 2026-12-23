@@ -73,9 +73,8 @@ pub fn hex(bytes: &[u8]) -> String {
 /// SHA-256, and that it says so (`--version`).
 pub fn check(path: &Path) -> Result<(), String> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
-    let expected = pinned_sha256(os, arch).ok_or_else(|| {
-        format!("there is no official solc {VERSION} binary for {os} on {arch}")
-    })?;
+    let expected = pinned_sha256(os, arch)
+        .ok_or_else(|| format!("there is no official solc {VERSION} binary for {os} on {arch}"))?;
     let bytes =
         std::fs::read(path).map_err(|e| format!("cannot read solc at {}: {e}", path.display()))?;
     let actual = hex(&Sha256::digest(&bytes));
@@ -200,7 +199,11 @@ mod tests {
     fn rejects_another_binary() {
         let dir = tempfile::tempdir().unwrap();
         let fake = dir.path().join("solc");
-        std::fs::write(&fake, b"#!/bin/sh\necho 'Version: 0.8.39+commit.ce47f2c8'\n").unwrap();
+        std::fs::write(
+            &fake,
+            b"#!/bin/sh\necho 'Version: 0.8.39+commit.ce47f2c8'\n",
+        )
+        .unwrap();
         let err = check(&fake).unwrap_err();
         assert!(
             err.contains("is not the official solc 0.8.39 binary") || err.contains("no official"),
@@ -212,14 +215,23 @@ mod tests {
     #[test]
     fn asks_for_what_the_core_reads() {
         let input = standard_json_input("src/Owner.sol", "contract Owner {}");
-        assert_eq!(input["sources"]["src/Owner.sol"]["content"], "contract Owner {}");
+        assert_eq!(
+            input["sources"]["src/Owner.sol"]["content"],
+            "contract Owner {}"
+        );
         let settings = &input["settings"];
         assert_eq!(settings["viaIR"], true);
         assert_eq!(settings["evmVersion"], "cancun");
-        assert_eq!(settings["optimizer"], json!({ "enabled": true, "runs": 200 }));
+        assert_eq!(
+            settings["optimizer"],
+            json!({ "enabled": true, "runs": 200 })
+        );
         assert_eq!(settings["outputSelection"]["*"][""], json!(["ast"]));
         assert_eq!(
-            settings["outputSelection"]["*"]["*"].as_array().unwrap().len(),
+            settings["outputSelection"]["*"]["*"]
+                .as_array()
+                .unwrap()
+                .len(),
             6
         );
     }

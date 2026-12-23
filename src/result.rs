@@ -166,11 +166,20 @@ mod tests {
         assert_eq!(r.status, Status::Proved);
         assert_eq!(r.reason, None);
         let contract = r.contract.unwrap();
-        assert_eq!((contract.source.as_str(), contract.name.as_str()), ("src/Owner.sol", "Owner"));
+        assert_eq!(
+            (contract.source.as_str(), contract.name.as_str()),
+            ("src/Owner.sol", "Owner")
+        );
         let compiler = r.compiler.unwrap();
         assert_eq!(compiler.version, "0.8.39+commit.ce47f2c8");
         assert!(compiler.via_ir);
-        assert_eq!(compiler.optimizer, Optimizer { enabled: true, runs: 200 });
+        assert_eq!(
+            compiler.optimizer,
+            Optimizer {
+                enabled: true,
+                runs: 200
+            }
+        );
         assert_eq!(
             r.theorem.unwrap().axioms,
             ["propext", "Classical.choice", "Quot.sound"]
@@ -180,7 +189,11 @@ mod tests {
             "d8044d60cd2f04ca28d89a996cb4cc8ccef920ec1129516a3e595c3f07c299c1"
         );
         assert_eq!(r.functions.len(), 2);
-        assert!(r.functions.iter().all(|f| f.status == FunctionStatus::Proved));
+        assert!(
+            r.functions
+                .iter()
+                .all(|f| f.status == FunctionStatus::Proved)
+        );
         assert!(!r.trusted.is_empty());
     }
 
@@ -204,7 +217,11 @@ mod tests {
     fn reads_an_error_result() {
         let r = fixture("owner-buggy-error.json");
         assert_eq!(r.status, Status::Error);
-        assert!(r.reason.unwrap().starts_with("the specification does not check"));
+        assert!(
+            r.reason
+                .unwrap()
+                .starts_with("the specification does not check")
+        );
         assert!(r.theorem.is_none() && r.functions.is_empty());
         assert!(r.hashes.specification.is_some() && r.hashes.yul.is_some());
     }
