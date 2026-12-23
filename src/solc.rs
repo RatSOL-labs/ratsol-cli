@@ -73,8 +73,12 @@ pub fn hex(bytes: &[u8]) -> String {
 /// SHA-256, and that it says so (`--version`).
 pub fn check(path: &Path) -> Result<(), String> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
-    let expected = pinned_sha256(os, arch)
-        .ok_or_else(|| format!("there is no official solc {VERSION} binary for {os} on {arch}"))?;
+    let expected = pinned_sha256(os, arch).ok_or_else(|| {
+        format!(
+            "ratsol verify has no pinned SHA-256 of solc {VERSION} for {os} on {arch}; \
+             it runs on macOS and on Linux x86-64"
+        )
+    })?;
     let bytes =
         std::fs::read(path).map_err(|e| format!("cannot read solc at {}: {e}", path.display()))?;
     let actual = hex(&Sha256::digest(&bytes));
@@ -206,7 +210,8 @@ mod tests {
         .unwrap();
         let err = check(&fake).unwrap_err();
         assert!(
-            err.contains("is not the official solc 0.8.39 binary") || err.contains("no official"),
+            err.contains("is not the official solc 0.8.39 binary")
+                || err.contains("no pinned SHA-256"),
             "{err}"
         );
         assert!(check(&dir.path().join("missing")).is_err());
