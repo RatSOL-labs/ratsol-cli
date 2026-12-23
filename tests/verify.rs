@@ -477,6 +477,86 @@ fn every_mutant_is_disproved() {
 }
 
 #[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn a_nested_mapping_is_proved() {
+    let spec = fixture("Nested.spec");
+    let (code, r) = verify_json(
+        &fixture(""),
+        &["Nested.sol", "--spec", spec.to_str().unwrap()],
+    );
+    assert_eq!(r["status"], "PROVED", "{r:#}");
+    assert_eq!(code, 0);
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39, a built ratsol-lean and cvc5 1.5.0"]
+fn a_nested_mapping_mutant_is_disproved() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("NestedBuggy.spec");
+    let text = std::fs::read_to_string(fixture("Nested.spec")).unwrap();
+    std::fs::write(&spec, text.replace("spec Nested {", "spec NestedBuggy {")).unwrap();
+    let (code, r) = verify_json(
+        &fixture(""),
+        &[
+            "NestedBuggy.sol",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--cvc5",
+            &cvc5(),
+        ],
+    );
+    assert_eq!(r["status"], "DISPROVED", "{r:#}");
+    assert_eq!(code, 1);
+    let f = &r["functions"][1];
+    assert_eq!(f["signature"], "clear(address)");
+    let cx = &f["counterexample"];
+    assert_eq!(
+        cx["violation"], "reverts_if does not hold, but the call reverted",
+        "{cx:#}"
+    );
+    // the word that makes it revert is the entry for the spender of the inner mapping, at the
+    // slot keccak256 gives for the caller: not the outer mapping's slot 0. The caller, the outer
+    // key, is shown as the caller, so it is no witness
+    let storage = cx["storage"].as_array().unwrap();
+    assert_eq!(storage.len(), 1, "{cx:#}");
+    assert_ne!(storage[0]["mapping"], "0", "{cx:#}");
+    assert_ne!(storage[0]["word"], "0", "{cx:#}");
+    let key = hex_of_decimal(storage[0]["key"].as_str().unwrap());
+    assert_eq!(format!("0x{key:0>40}"), cx["args"][0]["value"], "{cx:#}");
+    assert_eq!(cx["witnesses"], serde_json::json!([]), "{cx:#}");
+}
+
+/// The decimal number `d` in lowercase hexadecimal, without leading zeros.
+fn hex_of_decimal(d: &str) -> String {
+    let mut digits: Vec<u32> = d.bytes().map(|b| u32::from(b - b'0')).collect();
+    let mut hex = Vec::new();
+    while digits.iter().any(|&x| x != 0) {
+        // divide by 16, digit by digit
+        let mut rest = 0;
+        for x in &mut digits {
+            let n = rest * 10 + *x;
+            *x = n / 16;
+            rest = n % 16;
+        }
+        hex.push(char::from_digit(rest, 16).unwrap());
+    }
+    if hex.is_empty() {
+        hex.push('0');
+    }
+    hex.iter().rev().collect()
+}
+
+#[test]
+fn hex_of_decimal_converts() {
+    assert_eq!(hex_of_decimal("0"), "0");
+    assert_eq!(hex_of_decimal("255"), "ff");
+    assert_eq!(
+        hex_of_decimal("1461501637330902918203684832716283019655932542975"),
+        "ffffffffffffffffffffffffffffffffffffffff"
+    );
+}
+
+#[test]
 #[ignore = "needs solc 0.8.39, a built ratsol-lean and cvc5 1.5.0"]
 fn the_report_shows_the_counterexample() {
     let dir = tempfile::tempdir().unwrap();
