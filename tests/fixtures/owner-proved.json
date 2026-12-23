@@ -1,0 +1,44 @@
+{"trusted":
+ ["The specification, which a person must review and approve; it is identified by its hash.",
+  "The Yul and EVM semantics of the EVMYulLean fork ratsol-lean pins (RatSOL-labs/EVMYulLean, tag ratsol-v0.5).",
+  "The Yul parser and the translation of the specification into theorems, both in Lean.",
+  "ABI encoding and storage layout rules in Lean, cross-checked with the selectors and the storage layout solc reported.",
+  "ratsol-core, compiled Lean code, which reads solc's output, writes the Yul text and the specification byte for byte to the files the theorem reads, builds the contract's interface from solc's output, and reads Lean's messages into this result.",
+  "The Lean kernel and the axioms listed under theorem.axioms.",
+  "keccak256 does not collide on the storage slots of the mapping keys a function's theorem names; this is a hypothesis of the theorem, not an axiom.",
+  "Gas is not modelled: the result says nothing about running out of gas.",
+  "solc's translation of the verified Yul into bytecode, optimizer included.",
+  "That the Yul and the bytecode come from the same solc run, which ratsol-cli makes."],
+ "theorem":
+ {"statement":
+  "Ratsol.Spec.Verified contractInterface contractYul contractSpec",
+  "name": "RatsolVerify.contractVerified",
+  "axioms": ["propext", "Classical.choice", "Quot.sound"]},
+ "status": "PROVED",
+ "schemaVersion": 0,
+ "reason": null,
+ "hashes":
+ {"yul":
+  {"sha256":
+   "c301c334169c3d131deacc8f61b6b006e7a38e8e60e70bf0b4dcd3124b1ea055"},
+  "specification":
+  {"sha256":
+   "3b6380b96bfe66cda7fa2420b912bda8c978ad5e0d01f7f3dbf81636a9555c7b"},
+  "runtimeBytecode":
+  {"keccak256":
+   "d8044d60cd2f04ca28d89a996cb4cc8ccef920ec1129516a3e595c3f07c299c1"},
+  "creationBytecode":
+  {"keccak256":
+   "c6c10476c27392e2e34b605b164f9ed9efa816caab3c42dfb0f670d3bc1ea2e9"}},
+ "functions":
+ [{"status": "proved",
+   "signature": "setOwner(address)",
+   "open": [],
+   "error": null},
+  {"status": "proved", "signature": "owner()", "open": [], "error": null}],
+ "contract": {"source": "src/Owner.sol", "name": "Owner"},
+ "compiler":
+ {"viaIR": true,
+  "version": "0.8.39+commit.ce47f2c8",
+  "optimizer": {"runs": 200, "enabled": true},
+  "evmVersion": "cancun"}}

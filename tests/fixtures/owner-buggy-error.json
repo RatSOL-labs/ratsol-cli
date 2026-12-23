@@ -1,0 +1,36 @@
+{"trusted":
+ ["The specification, which a person must review and approve; it is identified by its hash.",
+  "The Yul and EVM semantics of the EVMYulLean fork ratsol-lean pins (RatSOL-labs/EVMYulLean, tag ratsol-v0.5).",
+  "The Yul parser and the translation of the specification into theorems, both in Lean.",
+  "ABI encoding and storage layout rules in Lean, cross-checked with the selectors and the storage layout solc reported.",
+  "ratsol-core, compiled Lean code, which reads solc's output, writes the Yul text and the specification byte for byte to the files the theorem reads, builds the contract's interface from solc's output, and reads Lean's messages into this result.",
+  "The Lean kernel and the axioms listed under theorem.axioms.",
+  "keccak256 does not collide on the storage slots of the mapping keys a function's theorem names; this is a hypothesis of the theorem, not an axiom.",
+  "Gas is not modelled: the result says nothing about running out of gas.",
+  "solc's translation of the verified Yul into bytecode, optimizer included.",
+  "That the Yul and the bytecode come from the same solc run, which ratsol-cli makes."],
+ "theorem": null,
+ "status": "ERROR",
+ "schemaVersion": 0,
+ "reason":
+ "the specification does not check: line 7, column 6: this specification is for 'Owner', but the contract is 'OwnerBuggy'",
+ "hashes":
+ {"yul":
+  {"sha256":
+   "8061499193c966d34cb6902b1ad8e8875feaa198d47993f18b44c5bca15c6752"},
+  "specification":
+  {"sha256":
+   "3b6380b96bfe66cda7fa2420b912bda8c978ad5e0d01f7f3dbf81636a9555c7b"},
+  "runtimeBytecode":
+  {"keccak256":
+   "3b2b65572859527a8a5762e99510ff6d8adb3bd9bb2c76f2a268a9b5fcb803cb"},
+  "creationBytecode":
+  {"keccak256":
+   "fc43201dd1663f23a2ad866c6c0481b8025d537e01f88eb1b68508b1c559007d"}},
+ "functions": [],
+ "contract": {"source": "src/mutants/OwnerBuggy.sol", "name": "OwnerBuggy"},
+ "compiler":
+ {"viaIR": true,
+  "version": "0.8.39+commit.ce47f2c8",
+  "optimizer": {"runs": 200, "enabled": true},
+  "evmVersion": "cancun"}}

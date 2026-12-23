@@ -1,0 +1,261 @@
+//! The result of a verification, as the Lean core writes it.
+//!
+//! These types follow version 0 of the schema in ratsol-lean
+//! (`schema/verify-result.v0.schema.json`). The CLI reads the core's result into them to print a
+//! report; with `--json` it prints the core's bytes unchanged instead. It writes a result itself
+//! only when it gets none from the core (`VerifyResult::error`).
+
+use serde::{Deserialize, Serialize};
+
+/// The schema version these types follow.
+pub const SCHEMA_VERSION: u32 = 0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyResult {
+    pub schema_version: u32,
+    pub status: Status,
+    /// Why the status is not PROVED; `None` exactly when it is.
+    pub reason: Option<String>,
+    pub contract: Option<Contract>,
+    pub compiler: Option<Compiler>,
+    pub hashes: Hashes,
+    pub theorem: Option<Theorem>,
+    pub functions: Vec<Function>,
+    /// What a PROVED result relies on without proof.
+    pub trusted: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Status {
+    Proved,
+    Unknown,
+    Unsupported,
+    Error,
+}
+
+impl Status {
+    pub fn name(self) -> &'static str {
+        match self {
+            Status::Proved => "PROVED",
+            Status::Unknown => "UNKNOWN",
+            Status::Unsupported => "UNSUPPORTED",
+            Status::Error => "ERROR",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Contract {
+    /// The source unit, as named in solc's input.
+    pub source: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Compiler {
+    pub version: String,
+    #[serde(rename = "viaIR")]
+    pub via_ir: bool,
+    pub evm_version: String,
+    pub optimizer: Optimizer,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Optimizer {
+    pub enabled: bool,
+    pub runs: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hashes {
+    pub specification: Option<Sha256Hash>,
+    pub yul: Option<Sha256Hash>,
+    pub creation_bytecode: Option<Keccak256Hash>,
+    pub runtime_bytecode: Option<Keccak256Hash>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sha256Hash {
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Keccak256Hash {
+    pub keccak256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Theorem {
+    pub name: String,
+    pub statement: String,
+    pub axioms: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Function {
+    pub signature: String,
+    pub status: FunctionStatus,
+    /// For an open function, each half of its statement that is not proved.
+    pub open: Vec<OpenHalf>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FunctionStatus {
+    Proved,
+    Open,
+    NotTried,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenHalf {
+    /// What this half of the statement asks of the call.
+    pub requirement: String,
+    /// The goals left open, one per path through the code.
+    pub goals: Vec<String>,
+}
+
+impl VerifyResult {
+    /// An ERROR result for a failure to get a result from the Lean core, such as a missing solc.
+    /// It has the reason only: `trusted` is empty, because the list comes from the core.
+    pub fn error(reason: impl Into<String>) -> Self {
+        VerifyResult {
+            schema_version: SCHEMA_VERSION,
+            status: Status::Error,
+            reason: Some(reason.into()),
+            contract: None,
+            compiler: None,
+            hashes: Hashes::default(),
+            theorem: None,
+            functions: Vec::new(),
+            trusted: Vec::new(),
+        }
+    }
+
+    /// Reads the core's result.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let result: VerifyResult = serde_json::from_str(text)
+            .map_err(|e| format!("the Lean core's result is not in the expected form: {e}"))?;
+        if result.schema_version != SCHEMA_VERSION {
+            return Err(format!(
+                "the Lean core's result follows schema version {}, this CLI reads version \
+                 {SCHEMA_VERSION}",
+                result.schema_version
+            ));
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> VerifyResult {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        VerifyResult::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn reads_a_proved_result() {
+        let r = fixture("owner-proved.json");
+        assert_eq!(r.status, Status::Proved);
+        assert_eq!(r.reason, None);
+        let contract = r.contract.unwrap();
+        assert_eq!(
+            (contract.source.as_str(), contract.name.as_str()),
+            ("src/Owner.sol", "Owner")
+        );
+        let compiler = r.compiler.unwrap();
+        assert_eq!(compiler.version, "0.8.39+commit.ce47f2c8");
+        assert!(compiler.via_ir);
+        assert_eq!(
+            compiler.optimizer,
+            Optimizer {
+                enabled: true,
+                runs: 200
+            }
+        );
+        assert_eq!(
+            r.theorem.unwrap().axioms,
+            ["propext", "Classical.choice", "Quot.sound"]
+        );
+        assert_eq!(
+            r.hashes.runtime_bytecode.unwrap().keccak256,
+            "d8044d60cd2f04ca28d89a996cb4cc8ccef920ec1129516a3e595c3f07c299c1"
+        );
+        assert_eq!(r.functions.len(), 2);
+        assert!(
+            r.functions
+                .iter()
+                .all(|f| f.status == FunctionStatus::Proved)
+        );
+        assert!(!r.trusted.is_empty());
+    }
+
+    #[test]
+    fn reads_an_unknown_result() {
+        let r = fixture("owner-buggy-unknown.json");
+        assert_eq!(r.status, Status::Unknown);
+        assert_eq!(
+            r.reason.as_deref(),
+            Some("1 of 2 functions not proved: setOwner(address)")
+        );
+        let f = &r.functions[0];
+        assert_eq!(f.signature, "setOwner(address)");
+        assert_eq!(f.status, FunctionStatus::Open);
+        assert_eq!(f.open.len(), 1);
+        assert!(f.open[0].goals[0].ends_with("⊢ False"));
+        assert!(r.theorem.unwrap().axioms.contains(&"sorryAx".to_string()));
+    }
+
+    #[test]
+    fn reads_an_error_result() {
+        let r = fixture("owner-buggy-error.json");
+        assert_eq!(r.status, Status::Error);
+        assert!(
+            r.reason
+                .unwrap()
+                .starts_with("the specification does not check")
+        );
+        assert!(r.theorem.is_none() && r.functions.is_empty());
+        assert!(r.hashes.specification.is_some() && r.hashes.yul.is_some());
+    }
+
+    #[test]
+    fn writes_every_field_of_an_error() {
+        let json = serde_json::to_value(VerifyResult::error("no solc")).unwrap();
+        let mut keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "compiler",
+                "contract",
+                "functions",
+                "hashes",
+                "reason",
+                "schemaVersion",
+                "status",
+                "theorem",
+                "trusted"
+            ]
+        );
+        assert_eq!(json["status"], "ERROR");
+        assert_eq!(json["reason"], "no solc");
+        assert_eq!(json["hashes"]["yul"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn rejects_another_schema_version() {
+        let mut json = serde_json::to_value(VerifyResult::error("x")).unwrap();
+        json["schemaVersion"] = 1.into();
+        let err = VerifyResult::parse(&json.to_string()).unwrap_err();
+        assert!(err.contains("schema version 1"), "{err}");
+    }
+}
