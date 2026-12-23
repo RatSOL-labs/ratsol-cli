@@ -41,12 +41,14 @@ pub struct Request<'a> {
     /// Where the core writes the result.
     pub output: &'a Path,
     pub max_heartbeats: u64,
+    /// The cvc5 to ask for counterexamples, if any.
+    pub cvc5: Option<&'a Path>,
 }
 
 /// The arguments of `lake` for `request`.
 pub fn arguments(request: &Request) -> Vec<String> {
     let path = |p: &Path| p.display().to_string();
-    vec![
+    let mut args: Vec<String> = vec![
         "exe".into(),
         "ratsol-core".into(),
         "verify".into(),
@@ -62,7 +64,11 @@ pub fn arguments(request: &Request) -> Vec<String> {
         path(request.output),
         "--max-heartbeats".into(),
         request.max_heartbeats.to_string(),
-    ]
+    ];
+    if let Some(cvc5) = request.cvc5 {
+        args.extend(["--cvc5".into(), path(cvc5)]);
+    }
+    args
 }
 
 /// The last `n` lines of `text`.
@@ -130,11 +136,25 @@ mod tests {
             work_dir: Path::new("/w/lean"),
             output: Path::new("/w/result.json"),
             max_heartbeats: 7,
+            cvc5: None,
         });
         assert_eq!(
             args.join(" "),
             "exe ratsol-core verify --solc-output /w/solc-output.json --contract Owner \
              --spec /s/Owner.spec --work-dir /w/lean --output /w/result.json --max-heartbeats 7"
+        );
+        let args = arguments(&Request {
+            solc_output: Path::new("/w/solc-output.json"),
+            contract: "Owner",
+            spec: Path::new("/s/Owner.spec"),
+            work_dir: Path::new("/w/lean"),
+            output: Path::new("/w/result.json"),
+            max_heartbeats: 7,
+            cvc5: Some(Path::new("/bin/cvc5")),
+        });
+        assert!(
+            args.join(" ")
+                .ends_with("--max-heartbeats 7 --cvc5 /bin/cvc5")
         );
     }
 
