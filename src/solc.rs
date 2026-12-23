@@ -1,0 +1,231 @@
+//! The pinned solc: finding it, checking that it is the official binary, and compiling with it.
+//!
+//! Ratsol's proofs are about the Yul one exact solc version produces, so `ratsol verify` uses only
+//! that version, and only the official binary of it: the SHA-256 of the file must be the one
+//! binaries.soliditylang.org lists for this platform. The contract is compiled once, with standard
+//! JSON, so that the Yul the Lean core verifies and the bytecode it reports come from the same run.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+/// The pinned version.
+pub const VERSION: &str = "0.8.39";
+
+/// The pinned version as `solc --version` prints it.
+pub const LONG_VERSION: &str = "0.8.39+commit.ce47f2c8";
+
+/// The SHA-256 of the official binary of the pinned version for an operating system and an
+/// architecture (`std::env::consts::OS` and `ARCH`), from binaries.soliditylang.org.
+pub fn pinned_sha256(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        // macosx-amd64: one universal binary for Intel and Apple silicon
+        ("macos", "x86_64" | "aarch64") => {
+            Some("6134d77c433e3b714b64b4101a6147cacff93d50137c0b66ab80825fb274ef51")
+        }
+        // linux-amd64
+        ("linux", "x86_64") => {
+            Some("b8b0642d46838575d3177628b685564b52f51f2aee546cb4dce781951d23c666")
+        }
+        _ => None,
+    }
+}
+
+/// Where solc-select keeps the pinned version under the home directory `home`.
+pub fn solc_select_path(home: &Path) -> PathBuf {
+    home.join(".solc-select")
+        .join("artifacts")
+        .join(format!("solc-{VERSION}"))
+        .join(format!("solc-{VERSION}"))
+}
+
+/// The solc binary to use: `flag` (`--solc`), else `env` (`RATSOL_SOLC`), else solc-select's
+/// copy of the pinned version under `home`, if there is one.
+pub fn locate(
+    flag: Option<&Path>,
+    env: Option<PathBuf>,
+    home: Option<&Path>,
+) -> Result<PathBuf, String> {
+    if let Some(path) = flag {
+        return Ok(path.to_path_buf());
+    }
+    if let Some(path) = env {
+        return Ok(path);
+    }
+    if let Some(path) = home.map(solc_select_path).filter(|p| p.is_file()) {
+        return Ok(path);
+    }
+    Err(format!(
+        "no solc {VERSION} found: pass --solc, set RATSOL_SOLC, or install it with \
+         `solc-select install {VERSION}`"
+    ))
+}
+
+/// Lowercase hexadecimal.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Checks that `path` is the official binary of the pinned version for this platform, by its
+/// SHA-256, and that it says so (`--version`).
+pub fn check(path: &Path) -> Result<(), String> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let expected = pinned_sha256(os, arch).ok_or_else(|| {
+        format!("there is no official solc {VERSION} binary for {os} on {arch}")
+    })?;
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("cannot read solc at {}: {e}", path.display()))?;
+    let actual = hex(&Sha256::digest(&bytes));
+    if actual != expected {
+        return Err(format!(
+            "{} is not the official solc {VERSION} binary for {os}: its SHA-256 is {actual}, \
+             expected {expected}",
+            path.display()
+        ));
+    }
+    let out = Command::new(path)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", path.display()))?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !stdout.contains(&format!("Version: {LONG_VERSION}")) {
+        return Err(format!(
+            "{} --version does not say {LONG_VERSION}:\n{}",
+            path.display(),
+            stdout.trim()
+        ));
+    }
+    Ok(())
+}
+
+/// The standard JSON input that compiles `content`, the source unit `name`, with the pinned
+/// settings, and asks for what the Lean core reads: the AST, and for each contract the optimized
+/// Yul, the storage layout, the selectors, both bytecodes and the metadata (where solc records its
+/// version and settings).
+pub fn standard_json_input(name: &str, content: &str) -> Value {
+    json!({
+        "language": "Solidity",
+        "sources": { name: { "content": content } },
+        "settings": {
+            "viaIR": true,
+            "optimizer": { "enabled": true, "runs": 200 },
+            "evmVersion": "cancun",
+            "outputSelection": {
+                "*": {
+                    "": ["ast"],
+                    "*": [
+                        "irOptimized",
+                        "storageLayout",
+                        "evm.methodIdentifiers",
+                        "evm.bytecode.object",
+                        "evm.deployedBytecode.object",
+                        "metadata"
+                    ]
+                }
+            }
+        }
+    })
+}
+
+/// Runs `solc --standard-json` on `input` and returns its output, unchanged. Errors in the
+/// contract are part of the output, for the Lean core to report; this fails only if solc does.
+pub fn compile(path: &Path, input: &Value) -> Result<Vec<u8>, String> {
+    let mut child = Command::new(path)
+        .arg("--standard-json")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {}: {e}", path.display()))?;
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    stdin
+        .write_all(input.to_string().as_bytes())
+        .map_err(|e| format!("cannot write to solc: {e}"))?;
+    drop(stdin);
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("solc failed: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Err(format!(
+            "solc failed ({}):\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out.stdout)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pins_the_official_binaries() {
+        let mac = pinned_sha256("macos", "aarch64");
+        assert_eq!(mac, pinned_sha256("macos", "x86_64"));
+        assert_eq!(
+            mac,
+            Some("6134d77c433e3b714b64b4101a6147cacff93d50137c0b66ab80825fb274ef51")
+        );
+        assert_eq!(
+            pinned_sha256("linux", "x86_64"),
+            Some("b8b0642d46838575d3177628b685564b52f51f2aee546cb4dce781951d23c666")
+        );
+        assert_eq!(pinned_sha256("linux", "aarch64"), None);
+        assert_eq!(pinned_sha256("windows", "x86_64"), None);
+    }
+
+    #[test]
+    fn locates_in_order() {
+        let home = tempfile::tempdir().unwrap();
+        let flag = PathBuf::from("/flag/solc");
+        let env = PathBuf::from("/env/solc");
+        assert_eq!(
+            locate(Some(&flag), Some(env.clone()), Some(home.path())),
+            Ok(flag)
+        );
+        assert_eq!(locate(None, Some(env.clone()), Some(home.path())), Ok(env));
+        assert!(locate(None, None, Some(home.path())).is_err());
+        assert!(locate(None, None, None).is_err());
+        let selected = solc_select_path(home.path());
+        std::fs::create_dir_all(selected.parent().unwrap()).unwrap();
+        std::fs::write(&selected, b"").unwrap();
+        assert_eq!(locate(None, None, Some(home.path())), Ok(selected));
+    }
+
+    #[test]
+    fn rejects_another_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("solc");
+        std::fs::write(&fake, b"#!/bin/sh\necho 'Version: 0.8.39+commit.ce47f2c8'\n").unwrap();
+        let err = check(&fake).unwrap_err();
+        assert!(
+            err.contains("is not the official solc 0.8.39 binary") || err.contains("no official"),
+            "{err}"
+        );
+        assert!(check(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn asks_for_what_the_core_reads() {
+        let input = standard_json_input("src/Owner.sol", "contract Owner {}");
+        assert_eq!(input["sources"]["src/Owner.sol"]["content"], "contract Owner {}");
+        let settings = &input["settings"];
+        assert_eq!(settings["viaIR"], true);
+        assert_eq!(settings["evmVersion"], "cancun");
+        assert_eq!(settings["optimizer"], json!({ "enabled": true, "runs": 200 }));
+        assert_eq!(settings["outputSelection"]["*"][""], json!(["ast"]));
+        assert_eq!(
+            settings["outputSelection"]["*"]["*"].as_array().unwrap().len(),
+            6
+        );
+    }
+
+    #[test]
+    fn hex_is_lowercase() {
+        assert_eq!(hex(&[0x00, 0xab, 0x10]), "00ab10");
+    }
+}

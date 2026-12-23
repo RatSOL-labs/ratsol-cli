@@ -5,6 +5,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod solc;
+
 #[derive(Parser)]
 #[command(name = "ratsol", version, about = "Proofs that Solidity contracts meet their specification")]
 struct Cli {
