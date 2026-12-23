@@ -114,6 +114,48 @@ fn path_without_cvc5() -> &'static OsStr {
     })
 }
 
+#[test]
+fn hides_only_cvc5() {
+    let dir = tempfile::tempdir().unwrap();
+    let (with, without) = (dir.path().join("with"), dir.path().join("without"));
+    for (d, names) in [(&with, &["cvc5", "lake"][..]), (&without, &["solc"][..])] {
+        std::fs::create_dir(d).unwrap();
+        for n in names {
+            std::fs::write(d.join(n), "").unwrap();
+        }
+    }
+    let path = std::env::join_paths([&with, &without]).unwrap();
+    let hidden: Vec<PathBuf> =
+        std::env::split_paths(&hide_cvc5(&path, &dir.path().join("shadows"))).collect();
+    assert_eq!(hidden.len(), 2);
+    assert!(!hidden[0].join("cvc5").exists());
+    assert!(hidden[0].join("lake").is_file());
+    assert_eq!(hidden[1], without);
+    // the directories themselves are unchanged
+    assert!(with.join("cvc5").is_file());
+}
+
+#[test]
+fn hides_cvc5_in_a_relative_directory() {
+    // a directory of the current one, named relative to it
+    let dir = tempfile::Builder::new().tempdir_in(".").unwrap();
+    std::fs::write(dir.path().join("cvc5"), "").unwrap();
+    std::fs::write(dir.path().join("lake"), "").unwrap();
+    let relative = dir.path().file_name().unwrap();
+    let shadows = tempfile::tempdir().unwrap();
+    let hidden: Vec<PathBuf> =
+        std::env::split_paths(&hide_cvc5(relative, shadows.path())).collect();
+    assert_eq!(hidden.len(), 1);
+    assert!(hidden[0].is_absolute());
+    assert!(!hidden[0].join("cvc5").exists());
+    assert!(hidden[0].join("lake").is_file());
+    // an empty entry is the current directory, made absolute
+    assert_eq!(
+        std::env::split_paths(&hide_cvc5(OsStr::new(""), shadows.path())).collect::<Vec<_>>(),
+        [std::env::current_dir().unwrap()]
+    );
+}
+
 /// Runs `ratsol verify` in `cwd` with `args`, with no cvc5 but the one `args` gives; returns the
 /// exit code and what it printed.
 fn ratsol(cwd: &Path, args: &[&str]) -> (i32, String) {
