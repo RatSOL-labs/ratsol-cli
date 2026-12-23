@@ -3,7 +3,7 @@
 //! These types follow version 0 of the schema in ratsol-lean
 //! (`schema/verify-result.v0.schema.json`). The CLI reads the core's result into them to print a
 //! report; with `--json` it prints the core's bytes unchanged instead. It writes a result itself
-//! only when it fails before the core runs (`VerifyResult::error`).
+//! only when it gets none from the core (`VerifyResult::error`).
 
 use serde::{Deserialize, Serialize};
 
@@ -121,7 +121,8 @@ pub struct OpenHalf {
 }
 
 impl VerifyResult {
-    /// An ERROR result for a failure before the Lean core ran, such as a missing solc.
+    /// An ERROR result for a failure to get a result from the Lean core, such as a missing solc.
+    /// It has the reason only: `trusted` is empty, because the list comes from the core.
     pub fn error(reason: impl Into<String>) -> Self {
         VerifyResult {
             schema_version: SCHEMA_VERSION,

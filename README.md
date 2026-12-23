@@ -65,7 +65,7 @@ The source unit is named by its path as given on the command line. `solc` writes
 | `UNSUPPORTED` | The contract or its Yul is outside the supported subset |
 | `ERROR` | The input cannot be verified as given (a compile error, a specification that does not check, another compiler, …) |
 
-With `--json`, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v0.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v0.schema.json) in ratsol-lean. Its README describes every field. If the CLI fails before the core runs (no `solc`, a `solc` that is not the pinned binary, no ratsol-lean checkout), it writes an `ERROR` result of its own in the same form.
+With `--json`, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v0.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v0.schema.json) in ratsol-lean. Its README describes every field. If the CLI gets no result from the core (no `solc`, a `solc` that is not the pinned binary, no ratsol-lean checkout, or `ratsol-core` itself failed), it writes an `ERROR` result of its own in the same form. That result has the reason and nothing else: `trusted` is empty, because the list comes from the core.
 
 ## How it works
 
