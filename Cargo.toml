@@ -1,0 +1,15 @@
+[package]
+name = "ratsol-cli"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "The command-line interface of Ratsol: proofs that Solidity contracts meet their specification"
+repository = "https://github.com/RatSOL-labs/ratsol-cli"
+publish = false
+
+[[bin]]
+name = "ratsol"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
