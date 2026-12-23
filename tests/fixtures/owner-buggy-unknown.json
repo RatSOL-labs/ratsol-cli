@@ -15,7 +15,7 @@
   "name": "RatsolVerify.contractVerified",
   "axioms": ["propext", "sorryAx", "Classical.choice", "Quot.sound"]},
  "status": "UNKNOWN",
- "schemaVersion": 0,
+ "schemaVersion": 1,
  "reason": "1 of 2 functions not proved: setOwner(address)",
  "hashes":
  {"yul":
@@ -37,8 +37,13 @@
    [{"requirement": "when reverts_if holds, the call must revert",
      "goals":
      ["σ : EvmYul.Storage\ncaller : EvmYul.AccountAddress\nvalue : ℕ\nhvalue : value < 2 ^ 256\nnewOwner : ℕ\nhnewOwner : newOwner < 2 ^ 160\nhreverts_if : ¬↑value = 0 ∨ ¬↑↑caller = ↑(slotWord σ (EvmYul.UInt256.ofNat 0) % 2 ^ 160)\nvc_0 : value = 0\n⊢ False"]}],
-   "error": null},
-  {"status": "proved", "signature": "owner()", "open": [], "error": null}],
+   "error": null,
+   "counterexample": null},
+  {"status": "proved",
+   "signature": "owner()",
+   "open": [],
+   "error": null,
+   "counterexample": null}],
  "contract": {"source": "src/mutants/OwnerBuggy.sol", "name": "OwnerBuggy"},
  "compiler":
  {"viaIR": true,

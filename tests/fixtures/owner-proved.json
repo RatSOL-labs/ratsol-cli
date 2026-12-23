@@ -15,7 +15,7 @@
   "name": "RatsolVerify.contractVerified",
   "axioms": ["propext", "Classical.choice", "Quot.sound"]},
  "status": "PROVED",
- "schemaVersion": 0,
+ "schemaVersion": 1,
  "reason": null,
  "hashes":
  {"yul":
@@ -34,8 +34,13 @@
  [{"status": "proved",
    "signature": "setOwner(address)",
    "open": [],
-   "error": null},
-  {"status": "proved", "signature": "owner()", "open": [], "error": null}],
+   "error": null,
+   "counterexample": null},
+  {"status": "proved",
+   "signature": "owner()",
+   "open": [],
+   "error": null,
+   "counterexample": null}],
  "contract": {"source": "src/Owner.sol", "name": "Owner"},
  "compiler":
  {"viaIR": true,

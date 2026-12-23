@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod cvc5;
 mod lean;
 mod report;
 mod result;
@@ -29,7 +30,9 @@ enum Command {
     ///
     /// Compiles the contract once with the pinned solc (0.8.39, via IR, optimizer on with 200 runs,
     /// EVM version cancun), then asks the Lean core (ratsol-lean) to prove that the contract's Yul
-    /// meets the specification. Exits with 0 if the result is PROVED and with 1 otherwise.
+    /// meets the specification. If the proof leaves goals open, the core asks the pinned cvc5
+    /// (1.5.0) for a counterexample and replays it. Exits with 0 if the result is PROVED and with 1
+    /// otherwise.
     Verify(VerifyArgs),
 }
 
@@ -50,11 +53,16 @@ struct VerifyArgs {
     #[arg(long)]
     solc: Option<PathBuf>,
 
+    /// The cvc5 1.5.0 binary, to look for a counterexample when the proof leaves goals open.
+    /// Defaults to $RATSOL_CVC5, then to cvc5 on PATH if it is the official 1.5.0 binary.
+    #[arg(long)]
+    cvc5: Option<PathBuf>,
+
     /// A built checkout of ratsol-lean. Defaults to $RATSOL_LEAN_DIR.
     #[arg(long)]
     lean_dir: Option<PathBuf>,
 
-    /// Print the result as JSON (schema/verify-result.v0.schema.json in ratsol-lean).
+    /// Print the result as JSON (schema/verify-result.v1.schema.json in ratsol-lean).
     #[arg(long)]
     json: bool,
 
@@ -82,13 +90,44 @@ fn contract_name(args: &VerifyArgs) -> Option<String> {
     })
 }
 
+/// The cvc5 for the core to ask for counterexamples, as an absolute path, or why there is none. A
+/// cvc5 given with `--cvc5` or `RATSOL_CVC5` must be the pinned binary; one found on `PATH` is
+/// left out if it is not.
+fn solver(args: &VerifyArgs) -> Result<Result<PathBuf, String>, String> {
+    let found = cvc5::locate(
+        args.cvc5.as_deref(),
+        std::env::var_os("RATSOL_CVC5").map(PathBuf::from),
+        std::env::var_os("PATH").as_deref(),
+    );
+    let path = match found {
+        None => {
+            return Ok(Err(format!(
+                "no cvc5 {} found: pass --cvc5, set RATSOL_CVC5, or put the official binary on \
+                 PATH",
+                cvc5::VERSION
+            )));
+        }
+        Some((path, cvc5::Found::Given)) => {
+            cvc5::check(&path)?;
+            path
+        }
+        Some((path, cvc5::Found::OnPath)) => match cvc5::check(&path) {
+            Ok(()) => path,
+            Err(e) => return Ok(Err(format!("the cvc5 on PATH is left out: {e}"))),
+        },
+    };
+    std::fs::canonicalize(&path)
+        .map(Ok)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+/// What `run_verify` returns: the core's result, parsed and as written, and why no counterexample
+/// could be looked for, if none could.
+type CoreResult = (VerifyResult, String, Option<String>);
+
 /// Compiles the contract with the pinned solc, runs the Lean core on the output and returns its
-/// result, parsed and as written, or why it could not.
-fn run_verify(
-    args: &VerifyArgs,
-    contract: &str,
-    work: &Path,
-) -> Result<(VerifyResult, String), String> {
+/// result, or why it could not.
+fn run_verify(args: &VerifyArgs, contract: &str, work: &Path) -> Result<CoreResult, String> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let solc_path = solc::locate(
         args.solc.as_deref(),
@@ -96,6 +135,7 @@ fn run_verify(
         home.as_deref(),
     )?;
     solc::check(&solc_path)?;
+    let cvc5 = solver(args)?;
     let lean_dir = lean::locate(
         args.lean_dir.as_deref(),
         std::env::var_os("RATSOL_LEAN_DIR").map(PathBuf::from),
@@ -123,25 +163,32 @@ fn run_verify(
             work_dir: &lean_work,
             output: &work.join("result.json"),
             max_heartbeats: args.max_heartbeats,
+            cvc5: cvc5.as_deref().ok(),
         },
     )?;
     let result = VerifyResult::parse(&text)?;
-    Ok((result, text))
+    Ok((result, text, cvc5.err()))
 }
 
 fn verify(args: &VerifyArgs) -> ExitCode {
     let contract = contract_name(args).unwrap_or_default();
     let work = tempfile::Builder::new().prefix("ratsol-verify-").tempdir();
-    let (result, raw) = match &work {
+    let (result, raw, no_search) = match &work {
         Err(e) => (
             VerifyResult::error(format!("cannot create a working directory: {e}")),
             None,
+            None,
         ),
         Ok(work) => match run_verify(args, &contract, work.path()) {
-            Ok((result, raw)) => (result, Some(raw)),
-            Err(reason) => (VerifyResult::error(reason), None),
+            Ok((result, raw, no_search)) => (result, Some(raw), no_search),
+            Err(reason) => (VerifyResult::error(reason), None, None),
         },
     };
+    if result.status == Status::Unknown
+        && let Some(why) = no_search
+    {
+        eprintln!("no counterexample was looked for: {why}");
+    }
     if args.keep_work_dir
         && let Ok(work) = work
     {
