@@ -1,0 +1,64 @@
+{"trusted":
+ ["The specification, which a person must review and approve; it is identified by its hash.",
+  "The Yul and EVM semantics of the EVMYulLean fork ratsol-lean pins (RatSOL-labs/EVMYulLean, tag ratsol-v0.5), including its keccak256, which computes the slots of mapping entries.",
+  "The Yul parser and the translation of the specification into theorems, both in Lean.",
+  "ABI encoding and storage layout rules in Lean, cross-checked with the selectors and the storage layout solc reported.",
+  "ratsol-core, compiled Lean code, which reads solc's output and builds the contract's interface from it, and replays the counterexample: it runs the call on the semantics and evaluates the specification on it. Lean proves that a call this replay finds in violation refutes the function's statement (Ratsol.Replay.replay_violated); the compiled code is trusted to compute the replay as defined. The solver that proposed the call is not trusted.",
+  "The Lean kernel, which checked Ratsol.Replay.replay_violated when ratsol-lean was built.",
+  "keccak256 does not collide on the storage slots of the mapping keys a function's theorem names: the counterexample refutes the function's statement, and the theorem as long as this holds.",
+  "Gas is not modelled: the call may need more gas than a transaction can give.",
+  "solc's translation of the verified Yul into bytecode, optimizer included.",
+  "That the Yul and the bytecode come from the same solc run, which ratsol-cli makes."],
+ "theorem":
+ {"statement":
+  "Ratsol.Spec.Verified contractInterface contractYul contractSpec",
+  "name": "RatsolVerify.contractVerified",
+  "axioms": ["propext", "sorryAx", "Classical.choice", "Quot.sound"]},
+ "status": "DISPROVED",
+ "schemaVersion": 1,
+ "reason":
+ "a call breaks the specification of 1 of 2 functions: setOwner(address): reverts_if holds, but the call did not revert",
+ "hashes":
+ {"yul":
+  {"sha256":
+   "8061499193c966d34cb6902b1ad8e8875feaa198d47993f18b44c5bca15c6752"},
+  "specification":
+  {"sha256":
+   "6d54c792e083e2457246d3693797ddeb53ee2d24c2651b1ed9b744ef9d63c8ae"},
+  "runtimeBytecode":
+  {"keccak256":
+   "3b2b65572859527a8a5762e99510ff6d8adb3bd9bb2c76f2a268a9b5fcb803cb"},
+  "creationBytecode":
+  {"keccak256":
+   "fc43201dd1663f23a2ad866c6c0481b8025d537e01f88eb1b68508b1c559007d"}},
+ "functions":
+ [{"status": "open",
+   "signature": "setOwner(address)",
+   "open":
+   [{"requirement": "when reverts_if holds, the call must revert",
+     "goals":
+     ["σ : EvmYul.Storage\ncaller : EvmYul.AccountAddress\nvalue : ℕ\nhvalue : value < 2 ^ 256\nnewOwner : ℕ\nhnewOwner : newOwner < 2 ^ 160\nhreverts_if : ¬↑value = 0 ∨ ¬↑↑caller = ↑(slotWord σ (EvmYul.UInt256.ofNat 0) % 2 ^ 160)\nvc_0 : value = 0\n⊢ False"]}],
+   "error": null,
+   "counterexample":
+   {"witnesses": [],
+    "violation": "reverts_if holds, but the call did not revert",
+    "value": "0",
+    "storage": [{"word": "1", "slot": "0"}],
+    "revertData": null,
+    "requirement": "when reverts_if holds, the call must revert",
+    "caller": "0x0000000000000000000000000000000000000000",
+    "args":
+    [{"value": "0x0000000000000000000000000000000000000000",
+      "type": "address",
+      "name": "newOwner"}]}},
+  {"status": "proved",
+   "signature": "owner()",
+   "open": [],
+   "error": null,
+   "counterexample": null}],
+ "contract": {"source": "src/mutants/OwnerBuggy.sol", "name": "OwnerBuggy"},
+ "compiler":
+ {"viaIR": true,
+  "version": "0.8.39+commit.ce47f2c8",
+  "optimizer": {"runs": 200, "enabled": true},
+  "evmVersion": "cancun"}}

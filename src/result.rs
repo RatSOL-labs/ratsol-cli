@@ -1,14 +1,14 @@
 //! The result of a verification, as the Lean core writes it.
 //!
-//! These types follow version 0 of the schema in ratsol-lean
-//! (`schema/verify-result.v0.schema.json`). The CLI reads the core's result into them to print a
+//! These types follow version 1 of the schema in ratsol-lean
+//! (`schema/verify-result.v1.schema.json`). The CLI reads the core's result into them to print a
 //! report; with `--json` it prints the core's bytes unchanged instead. It writes a result itself
 //! only when it gets none from the core (`VerifyResult::error`).
 
 use serde::{Deserialize, Serialize};
 
 /// The schema version these types follow.
-pub const SCHEMA_VERSION: u32 = 0;
+pub const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +22,7 @@ pub struct VerifyResult {
     pub hashes: Hashes,
     pub theorem: Option<Theorem>,
     pub functions: Vec<Function>,
-    /// What a PROVED result relies on without proof.
+    /// What a PROVED result, or a DISPROVED one, relies on without proof.
     pub trusted: Vec<String>,
 }
 
@@ -30,6 +30,7 @@ pub struct VerifyResult {
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Status {
     Proved,
+    Disproved,
     Unknown,
     Unsupported,
     Error,
@@ -39,6 +40,7 @@ impl Status {
     pub fn name(self) -> &'static str {
         match self {
             Status::Proved => "PROVED",
+            Status::Disproved => "DISPROVED",
             Status::Unknown => "UNKNOWN",
             Status::Unsupported => "UNSUPPORTED",
             Status::Error => "ERROR",
@@ -102,6 +104,8 @@ pub struct Function {
     /// For an open function, each half of its statement that is not proved.
     pub open: Vec<OpenHalf>,
     pub error: Option<String>,
+    /// For an open function, a call that breaks its statement, if one was found.
+    pub counterexample: Option<Counterexample>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +122,51 @@ pub struct OpenHalf {
     pub requirement: String,
     /// The goals left open, one per path through the code.
     pub goals: Vec<String>,
+}
+
+/// A call that breaks a function's statement: found by cvc5, confirmed by the core's replay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Counterexample {
+    /// The half of the statement the call breaks.
+    pub requirement: String,
+    /// How the call breaks it.
+    pub violation: String,
+    /// msg.sender, in hexadecimal.
+    pub caller: String,
+    /// msg.value, in decimal.
+    pub value: String,
+    pub args: Vec<Argument>,
+    /// The words of the storage before the call; every other slot holds 0.
+    pub storage: Vec<StorageWord>,
+    /// The other values a `forall` over a large type was tried on, in decimal.
+    pub witnesses: Vec<String>,
+    /// The revert data, if the call reverted.
+    pub revert_data: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Argument {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: String,
+    /// An address in hexadecimal, a bool as true or false, an integer in decimal.
+    pub value: String,
+}
+
+/// A word of the storage, in a slot or in a mapping's entry; numbers in decimal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StorageWord {
+    Slot {
+        slot: String,
+        word: String,
+    },
+    Entry {
+        mapping: String,
+        key: String,
+        word: String,
+    },
 }
 
 impl VerifyResult {
@@ -215,6 +264,55 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_disproved_result() {
+        let r = fixture("owner-buggy-disproved.json");
+        assert_eq!(r.status, Status::Disproved);
+        assert!(
+            r.reason
+                .as_deref()
+                .unwrap()
+                .starts_with("a call breaks the specification of 1 of 2 functions")
+        );
+        let cx = r.functions[0].counterexample.as_ref().unwrap();
+        assert_eq!(
+            cx.requirement,
+            "when reverts_if holds, the call must revert"
+        );
+        assert_eq!(
+            cx.violation,
+            "reverts_if holds, but the call did not revert"
+        );
+        assert_eq!(cx.caller.len(), 42);
+        assert_eq!(cx.args.len(), 1);
+        assert_eq!(
+            (cx.args[0].name.as_str(), cx.args[0].ty.as_str()),
+            ("newOwner", "address")
+        );
+        assert!(
+            cx.storage
+                .iter()
+                .all(|w| matches!(w, StorageWord::Slot { slot, .. } if slot == "0"))
+        );
+        assert_eq!(cx.revert_data, None);
+        assert_eq!(r.functions[1].counterexample, None);
+        assert!(!r.trusted.is_empty());
+    }
+
+    #[test]
+    fn reads_a_mapping_entry() {
+        let w: StorageWord =
+            serde_json::from_str(r#"{"mapping": "0", "key": "5", "word": "1"}"#).unwrap();
+        assert_eq!(
+            w,
+            StorageWord::Entry {
+                mapping: "0".into(),
+                key: "5".into(),
+                word: "1".into()
+            }
+        );
+    }
+
+    #[test]
     fn reads_an_error_result() {
         let r = fixture("owner-buggy-error.json");
         assert_eq!(r.status, Status::Error);
@@ -254,8 +352,8 @@ mod tests {
     #[test]
     fn rejects_another_schema_version() {
         let mut json = serde_json::to_value(VerifyResult::error("x")).unwrap();
-        json["schemaVersion"] = 1.into();
+        json["schemaVersion"] = 0.into();
         let err = VerifyResult::parse(&json.to_string()).unwrap_err();
-        assert!(err.contains("schema version 1"), "{err}");
+        assert!(err.contains("schema version 0"), "{err}");
     }
 }

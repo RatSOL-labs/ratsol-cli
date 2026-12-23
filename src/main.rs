@@ -62,7 +62,7 @@ struct VerifyArgs {
     #[arg(long)]
     lean_dir: Option<PathBuf>,
 
-    /// Print the result as JSON (schema/verify-result.v0.schema.json in ratsol-lean).
+    /// Print the result as JSON (schema/verify-result.v1.schema.json in ratsol-lean).
     #[arg(long)]
     json: bool,
 

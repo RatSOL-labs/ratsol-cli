@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::result::{FunctionStatus, Status, VerifyResult};
+use crate::result::{Counterexample, FunctionStatus, Status, StorageWord, VerifyResult};
 
 /// What was verified against what, for the report's first line.
 pub struct Subject<'a> {
@@ -18,6 +18,40 @@ fn indent(text: &str, n: usize) -> String {
         .map(|l| format!("{pad}{l}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The lines of a counterexample, under its function.
+fn counterexample(out: &mut String, cx: &Counterexample) {
+    let _ = writeln!(out, "            counterexample: {}", cx.violation);
+    let _ = writeln!(out, "              {:<12} {}", "caller", cx.caller);
+    let _ = writeln!(out, "              {:<12} {}", "value", cx.value);
+    for a in &cx.args {
+        let _ = writeln!(out, "              {:<12} {} ({})", a.name, a.value, a.ty);
+    }
+    let mut label = "storage";
+    for w in &cx.storage {
+        let place = match w {
+            StorageWord::Slot { slot, .. } => format!("slot {slot}"),
+            StorageWord::Entry { mapping, key, .. } => {
+                format!("mapping at slot {mapping}, key {key}")
+            }
+        };
+        let (StorageWord::Slot { word, .. } | StorageWord::Entry { word, .. }) = w;
+        let _ = writeln!(out, "              {label:<12} {place}: {word}");
+        label = "";
+    }
+    let _ = writeln!(out, "              {label:<12} every other slot: 0");
+    if !cx.witnesses.is_empty() {
+        let _ = writeln!(
+            out,
+            "              {:<12} {}",
+            "witnesses",
+            cx.witnesses.join(", ")
+        );
+    }
+    if let Some(data) = &cx.revert_data {
+        let _ = writeln!(out, "              {:<12} {data}", "revert data");
+    }
 }
 
 /// The report on `r`.
@@ -44,6 +78,9 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
                 FunctionStatus::NotTried => "not tried",
             };
             let _ = writeln!(out, "  {status:<9} {}", f.signature);
+            if let Some(cx) = &f.counterexample {
+                counterexample(&mut out, cx);
+            }
             for half in &f.open {
                 let n = half.goals.len();
                 let goals = if n == 1 {
@@ -125,8 +162,9 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
         }
     }
 
-    // what the result relies on matters only for a proof; the JSON keeps the list for every status
-    if r.status == Status::Proved && !r.trusted.is_empty() {
+    // what the result relies on matters only for a proof or a counterexample; the JSON keeps the
+    // list for every status
+    if matches!(r.status, Status::Proved | Status::Disproved) && !r.trusted.is_empty() {
         let _ = writeln!(out, "\nThis result relies on, without proof:");
         for t in &r.trusted {
             let _ = writeln!(out, "  - {t}");
@@ -177,6 +215,50 @@ mod tests {
         assert!(text.contains("  proved    owner()\n"));
         assert!(text.contains("sorryAx"));
         assert!(!text.contains("relies on"), "{text}");
+    }
+
+    #[test]
+    fn reports_a_counterexample() {
+        let text = render(&OWNER, &fixture("owner-buggy-disproved.json"));
+        assert!(text.contains(": DISPROVED\n\na call breaks the specification of 1 of 2"));
+        assert!(text.contains(
+            "  open      setOwner(address)\n            counterexample: reverts_if holds, but the \
+             call did not revert\n              caller       0x"
+        ));
+        assert!(text.contains("              value        0\n"), "{text}");
+        assert!(text.contains(" (address)\n"), "{text}");
+        assert!(text.contains("every other slot: 0\n"), "{text}");
+        // the goals the counterexample comes from are still shown
+        assert!(text.contains("1 goal left open:"), "{text}");
+        assert!(
+            text.contains("This result relies on, without proof:"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn reports_storage_witnesses_and_revert_data() {
+        let mut r = fixture("owner-buggy-disproved.json");
+        let cx = r.functions[0].counterexample.as_mut().unwrap();
+        cx.storage = vec![
+            StorageWord::Slot {
+                slot: "1".into(),
+                word: "7".into(),
+            },
+            StorageWord::Entry {
+                mapping: "0".into(),
+                key: "5".into(),
+                word: "9".into(),
+            },
+        ];
+        cx.witnesses = vec!["3".into(), "11".into()];
+        cx.revert_data = Some("0x4e487b71".into());
+        let text = render(&OWNER, &r);
+        assert!(text.contains(
+            "              storage      slot 1: 7\n                           mapping at slot 0, \
+             key 5: 9\n                           every other slot: 0\n              witnesses    \
+             3, 11\n              revert data  0x4e487b71\n"
+        ), "{text}");
     }
 
     #[test]

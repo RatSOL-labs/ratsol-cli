@@ -11,7 +11,7 @@
   "That the Yul and the bytecode come from the same solc run, which ratsol-cli makes."],
  "theorem": null,
  "status": "ERROR",
- "schemaVersion": 0,
+ "schemaVersion": 1,
  "reason":
  "the specification does not check: line 7, column 6: this specification is for 'Owner', but the contract is 'OwnerBuggy'",
  "hashes":
