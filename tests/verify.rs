@@ -15,9 +15,10 @@
 //! Each proof takes several seconds and up to 2.3 GB of memory, so they run one at a time. Every
 //! JSON result is checked against the schema in the ratsol-lean checkout.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
 
@@ -54,11 +55,63 @@ fn cvc5() -> String {
         .expect("set RATSOL_CVC5 to the official cvc5 1.5.0 binary to run this test")
 }
 
-/// `PATH` without the directories that hold a `cvc5`, so that only `--cvc5` gives one.
-fn path_without_cvc5() -> std::ffi::OsString {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs = std::env::split_paths(&path).filter(|d| !d.join("cvc5").exists());
+/// `path` with no `cvc5`, but every other program it holds. Each directory that holds a `cvc5`
+/// is replaced by a directory under `shadows` with a link to each of its other entries, so that
+/// `lake`, and what it runs, are still found when they sit next to `cvc5`. A directory that
+/// cannot be read, or, off Unix, any directory that holds a `cvc5`, is left out. Every directory
+/// is made absolute from the current one, since `ratsol` runs in another.
+fn hide_cvc5(path: &OsStr, shadows: &Path) -> OsString {
+    let dirs = std::env::split_paths(path)
+        .enumerate()
+        .filter_map(|(i, dir)| {
+            // an empty entry is the current directory
+            let dir = std::path::absolute(if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                &dir
+            })
+            .ok()?;
+            if !dir.join("cvc5").exists() {
+                return Some(dir);
+            }
+            let shadow = shadows.join(i.to_string());
+            link_all_but_cvc5(&dir, &shadow).then_some(shadow)
+        });
     std::env::join_paths(dirs).unwrap()
+}
+
+/// Links each entry of `dir` but `cvc5` into a new directory `shadow`; false if it cannot.
+#[cfg(unix)]
+fn link_all_but_cvc5(dir: &Path, shadow: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    std::fs::create_dir_all(shadow).unwrap();
+    for entry in entries.flatten() {
+        if entry.file_name() != "cvc5" {
+            std::os::unix::fs::symlink(entry.path(), shadow.join(entry.file_name())).unwrap();
+        }
+    }
+    true
+}
+
+#[cfg(not(unix))]
+fn link_all_but_cvc5(_dir: &Path, _shadow: &Path) -> bool {
+    false
+}
+
+/// This process's `PATH` with no `cvc5`, so that only `--cvc5` gives one (`hide_cvc5`). The
+/// links are made once, in a directory of this process's own under Cargo's temporary directory
+/// for tests, so that two runs of the tests do not share one; `cargo clean` removes them.
+fn path_without_cvc5() -> &'static OsStr {
+    static PATH: OnceLock<OsString> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let shadows = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("path-without-cvc5")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&shadows);
+        hide_cvc5(&std::env::var_os("PATH").unwrap_or_default(), &shadows)
+    })
 }
 
 /// Runs `ratsol verify` in `cwd` with `args`, with no cvc5 but the one `args` gives; returns the
