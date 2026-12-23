@@ -9,6 +9,9 @@
 //! cargo test -- --ignored
 //! ```
 //!
+//! The tests that look for counterexamples also need the official cvc5 1.5.0 binary, given in
+//! `RATSOL_CVC5`. Every other test runs without cvc5, whatever `RATSOL_CVC5` and `PATH` hold.
+//!
 //! Each proof takes several seconds and up to 2.3 GB of memory, so they run one at a time. Every
 //! JSON result is checked against the schema in the ratsol-lean checkout.
 
@@ -45,7 +48,21 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Runs `ratsol verify` in `cwd` with `args`; returns the exit code and what it printed.
+/// The official cvc5 1.5.0 binary, from `RATSOL_CVC5`.
+fn cvc5() -> String {
+    std::env::var("RATSOL_CVC5")
+        .expect("set RATSOL_CVC5 to the official cvc5 1.5.0 binary to run this test")
+}
+
+/// `PATH` without the directories that hold a `cvc5`, so that only `--cvc5` gives one.
+fn path_without_cvc5() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&path).filter(|d| !d.join("cvc5").exists());
+    std::env::join_paths(dirs).unwrap()
+}
+
+/// Runs `ratsol verify` in `cwd` with `args`, with no cvc5 but the one `args` gives; returns the
+/// exit code and what it printed.
 fn ratsol(cwd: &Path, args: &[&str]) -> (i32, String) {
     let _lean = LEAN.lock().unwrap_or_else(|e| e.into_inner());
     let out = Command::new(env!("CARGO_BIN_EXE_ratsol"))
@@ -54,6 +71,8 @@ fn ratsol(cwd: &Path, args: &[&str]) -> (i32, String) {
         .arg("--lean-dir")
         .arg(lean_dir())
         .current_dir(cwd)
+        .env_remove("RATSOL_CVC5")
+        .env("PATH", path_without_cvc5())
         .output()
         .expect("ratsol runs");
     (
@@ -70,7 +89,7 @@ fn verify_json(cwd: &Path, args: &[&str]) -> (i32, Value) {
     let result: Value = serde_json::from_str(&out).expect("the result is JSON");
     let schema_path = lean_dir()
         .join("schema")
-        .join("verify-result.v0.schema.json");
+        .join("verify-result.v1.schema.json");
     let schema: Value =
         serde_json::from_str(&std::fs::read_to_string(schema_path).unwrap()).unwrap();
     if let Err(e) = jsonschema::validate(&schema, &result) {
@@ -269,5 +288,152 @@ fn a_solc_that_is_not_the_pinned_binary_is_an_error() {
             .as_str()
             .unwrap()
             .contains("is not the official solc 0.8.39 binary")
+    );
+}
+
+/// The specification of `contract` (`spec/<contract>.spec` in ratsol-examples), for `mutant`.
+fn mutant_spec(dir: &Path, contract: &str, mutant: &str) -> PathBuf {
+    let spec =
+        std::fs::read_to_string(examples_dir().join("spec").join(format!("{contract}.spec")))
+            .unwrap()
+            .replace(&format!("spec {contract} {{"), &format!("spec {mutant} {{"));
+    let path = dir.join(format!("{mutant}.spec"));
+    std::fs::write(&path, spec).unwrap();
+    path
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39, a built ratsol-lean and cvc5 1.5.0"]
+fn every_mutant_is_disproved() {
+    // each mutant, its contract, the function it breaks and how
+    let mutants = [
+        (
+            "OwnerBuggy",
+            "Owner",
+            "setOwner(address)",
+            "reverts_if holds, but the call did not revert",
+        ),
+        (
+            "VaultBuggy",
+            "Vault",
+            "withdraw(uint256)",
+            "reverts_if holds, but the call did not revert",
+        ),
+        (
+            "VaultUncheckedDeposit",
+            "Vault",
+            "deposit()",
+            "reverts_if holds, but the call did not revert",
+        ),
+        (
+            "TallyBuggy",
+            "Tally",
+            "add(uint256)",
+            "reverts_if does not hold, but the call reverted",
+        ),
+        (
+            "TokenBuggy",
+            "Token",
+            "transfer(address,uint256)",
+            "reverts_if does not hold, but the call reverted",
+        ),
+        (
+            "RangeBuggy",
+            "Range",
+            "include(uint128)",
+            "reverts_if does not hold and the call returned, but ensures does not hold",
+        ),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let cvc5 = cvc5();
+    for (mutant, contract, signature, violation) in mutants {
+        let spec = mutant_spec(dir.path(), contract, mutant);
+        let source = format!("src/mutants/{mutant}.sol");
+        let (code, r) = verify_json(
+            &examples_dir(),
+            &[&source, "--spec", spec.to_str().unwrap(), "--cvc5", &cvc5],
+        );
+        assert_eq!(r["status"], "DISPROVED", "{mutant}: {r:#}");
+        assert_eq!(code, 1);
+        let functions = r["functions"].as_array().unwrap();
+        let broken: Vec<_> = functions
+            .iter()
+            .filter(|f| !f["counterexample"].is_null())
+            .collect();
+        assert_eq!(broken.len(), 1, "{mutant}: {r:#}");
+        assert_eq!(broken[0]["signature"], signature, "{mutant}");
+        assert_eq!(
+            broken[0]["counterexample"]["violation"], violation,
+            "{mutant}"
+        );
+        // the half the requirement names is the one the violation breaks
+        let requirement = broken[0]["counterexample"]["requirement"].as_str().unwrap();
+        assert_eq!(
+            requirement.starts_with("when reverts_if holds"),
+            violation.starts_with("reverts_if holds"),
+            "{mutant}: {requirement}"
+        );
+        assert_eq!(
+            r["trusted"].as_array().unwrap().len(),
+            10,
+            "{mutant}: the list for a counterexample"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39, a built ratsol-lean and cvc5 1.5.0"]
+fn the_report_shows_the_counterexample() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = mutant_spec(dir.path(), "Owner", "OwnerBuggy");
+    let (code, out) = ratsol(
+        &examples_dir(),
+        &[
+            "src/mutants/OwnerBuggy.sol",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--cvc5",
+            &cvc5(),
+        ],
+    );
+    assert_eq!(code, 1);
+    assert!(out.contains(": DISPROVED\n"), "{out}");
+    assert!(
+        out.contains(
+            "  open      setOwner(address)\n            counterexample: reverts_if holds, but the \
+             call did not revert\n              caller       0x"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("(address)\n"), "{out}");
+    assert!(
+        out.contains("This result relies on, without proof:"),
+        "{out}"
+    );
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn a_cvc5_that_is_not_the_pinned_binary_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("cvc5");
+    std::fs::write(&fake, "not cvc5").unwrap();
+    let (code, r) = verify_json(
+        &examples_dir(),
+        &[
+            "src/Owner.sol",
+            "--spec",
+            "spec/Owner.spec",
+            "--cvc5",
+            fake.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(r["status"], "ERROR", "{r:#}");
+    assert_eq!(code, 1);
+    assert!(
+        r["reason"]
+            .as_str()
+            .unwrap()
+            .contains("is not the official cvc5 1.5.0 binary")
     );
 }
