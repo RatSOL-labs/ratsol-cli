@@ -1,0 +1,47 @@
+{"trusted":
+ ["The specification, which a person must review and approve; it is identified by its hash.",
+  "The Yul and EVM semantics of the pinned EVMYulLean fork (RatSOL-labs/EVMYulLean, tag ratsol-v0.5), audited as a diff against upstream commit 047f630.",
+  "The Yul parser and the translation of the specification into theorems, both in Lean.",
+  "ABI encoding and storage layout rules in Lean, cross-checked with the selectors and the storage layout solc reported.",
+  "ratsol-core, compiled Lean code, which reads solc's output and passes the Yul text, the specification and the contract's interface to the theorem unchanged.",
+  "The Lean kernel and the axioms listed under theorem.axioms.",
+  "keccak256 does not collide on the storage slots of the mapping keys a function's theorem names; this is a hypothesis of the theorem, not an axiom.",
+  "Gas is not modelled: the result says nothing about running out of gas.",
+  "solc's translation of the verified Yul into bytecode, optimizer included.",
+  "That the Yul and the bytecode come from the same solc run, which ratsol-cli makes."],
+ "theorem":
+ {"statement":
+  "Ratsol.Spec.Verified contractInterface contractYul contractSpec",
+  "name": "RatsolVerify.contractVerified",
+  "axioms": ["propext", "sorryAx", "Classical.choice", "Quot.sound"]},
+ "status": "UNKNOWN",
+ "schemaVersion": 0,
+ "reason": "1 of 2 functions not proved: setOwner(address)",
+ "hashes":
+ {"yul":
+  {"sha256":
+   "8061499193c966d34cb6902b1ad8e8875feaa198d47993f18b44c5bca15c6752"},
+  "specification":
+  {"sha256":
+   "6d54c792e083e2457246d3693797ddeb53ee2d24c2651b1ed9b744ef9d63c8ae"},
+  "runtimeBytecode":
+  {"keccak256":
+   "3b2b65572859527a8a5762e99510ff6d8adb3bd9bb2c76f2a268a9b5fcb803cb"},
+  "creationBytecode":
+  {"keccak256":
+   "fc43201dd1663f23a2ad866c6c0481b8025d537e01f88eb1b68508b1c559007d"}},
+ "functions":
+ [{"status": "open",
+   "signature": "setOwner(address)",
+   "open":
+   [{"requirement": "when reverts_if holds, the call must revert",
+     "goals":
+     ["σ : EvmYul.Storage\ncaller : EvmYul.AccountAddress\nvalue : ℕ\nhvalue : value < 2 ^ 256\nnewOwner : ℕ\nhnewOwner : newOwner < 2 ^ 160\nhreverts_if : ¬↑value = 0 ∨ ¬↑↑caller = ↑(slotWord σ (EvmYul.UInt256.ofNat 0) % 2 ^ 160)\nvc_0 : value = 0\n⊢ False"]}],
+   "error": null},
+  {"status": "proved", "signature": "owner()", "open": [], "error": null}],
+ "contract": {"source": "src/mutants/OwnerBuggy.sol", "name": "OwnerBuggy"},
+ "compiler":
+ {"viaIR": true,
+  "version": "0.8.39+commit.ce47f2c8",
+  "optimizer": {"runs": 200, "enabled": true},
+  "evmVersion": "cancun"}}
