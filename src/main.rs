@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod lean;
+mod report;
 mod result;
 mod solc;
 
