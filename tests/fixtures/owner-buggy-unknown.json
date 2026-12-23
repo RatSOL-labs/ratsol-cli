@@ -1,9 +1,9 @@
 {"trusted":
  ["The specification, which a person must review and approve; it is identified by its hash.",
-  "The Yul and EVM semantics of the pinned EVMYulLean fork (RatSOL-labs/EVMYulLean, tag ratsol-v0.5), audited as a diff against upstream commit 047f630.",
+  "The Yul and EVM semantics of the EVMYulLean fork ratsol-lean pins (RatSOL-labs/EVMYulLean, tag ratsol-v0.5).",
   "The Yul parser and the translation of the specification into theorems, both in Lean.",
   "ABI encoding and storage layout rules in Lean, cross-checked with the selectors and the storage layout solc reported.",
-  "ratsol-core, compiled Lean code, which reads solc's output and passes the Yul text, the specification and the contract's interface to the theorem unchanged.",
+  "ratsol-core, compiled Lean code, which reads solc's output, writes the Yul text and the specification byte for byte to the files the theorem reads, builds the contract's interface from solc's output, and reads Lean's messages into this result.",
   "The Lean kernel and the axioms listed under theorem.axioms.",
   "keccak256 does not collide on the storage slots of the mapping keys a function's theorem names; this is a hypothesis of the theorem, not an axiom.",
   "Gas is not modelled: the result says nothing about running out of gas.",
