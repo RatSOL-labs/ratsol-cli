@@ -1,0 +1,131 @@
+//! Running the Lean core, `lake exe ratsol-core`, from a checkout of ratsol-lean.
+//!
+//! The core gets the raw inputs: solc's output as solc wrote it, the specification file and the
+//! contract's name. It reads them, states and proves the theorem, computes the hashes and writes
+//! the result as JSON. Running it with `lake exe` from ratsol-lean gives it the pinned Lean
+//! toolchain and the Ratsol library its proof imports.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The ratsol-lean checkout: `flag` (`--lean-dir`), else `env` (`RATSOL_LEAN_DIR`). It must hold
+/// the core's sources.
+pub fn locate(flag: Option<&Path>, env: Option<PathBuf>) -> Result<PathBuf, String> {
+    let dir = flag.map(Path::to_path_buf).or(env).ok_or_else(|| {
+        "no ratsol-lean checkout given: pass --lean-dir or set RATSOL_LEAN_DIR to a checkout of \
+         ratsol-lean built with `lake build ratsol-core`"
+            .to_string()
+    })?;
+    if !dir.join("Ratsol").join("Verify").join("Main.lean").is_file() {
+        return Err(format!(
+            "{} is not a checkout of ratsol-lean with ratsol-core (no Ratsol/Verify/Main.lean)",
+            dir.display()
+        ));
+    }
+    Ok(dir)
+}
+
+/// What the core is asked to verify. Paths must be absolute: the core runs in the checkout.
+pub struct Request<'a> {
+    /// solc's standard JSON output.
+    pub solc_output: &'a Path,
+    pub contract: &'a str,
+    pub spec: &'a Path,
+    /// Where the core writes the Lean file and the texts it reads.
+    pub work_dir: &'a Path,
+    /// Where the core writes the result.
+    pub output: &'a Path,
+    pub max_heartbeats: u64,
+}
+
+/// The arguments of `lake` for `request`.
+pub fn arguments(request: &Request) -> Vec<String> {
+    let path = |p: &Path| p.display().to_string();
+    vec![
+        "exe".into(),
+        "ratsol-core".into(),
+        "verify".into(),
+        "--solc-output".into(),
+        path(request.solc_output),
+        "--contract".into(),
+        request.contract.into(),
+        "--spec".into(),
+        path(request.spec),
+        "--work-dir".into(),
+        path(request.work_dir),
+        "--output".into(),
+        path(request.output),
+        "--max-heartbeats".into(),
+        request.max_heartbeats.to_string(),
+    ]
+}
+
+/// The last `n` lines of `text`.
+fn tail(text: &str, n: usize) -> String {
+    let lines: Vec<&str> = text.trim().lines().collect();
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// Runs the core in `lean_dir` and returns the result it wrote, unchanged.
+pub fn run(lean_dir: &Path, request: &Request) -> Result<String, String> {
+    let out = Command::new("lake")
+        .args(arguments(request))
+        .current_dir(lean_dir)
+        .output()
+        .map_err(|e| format!("cannot run lake (is elan installed?): {e}"))?;
+    if !out.status.success() {
+        let printed = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return Err(format!(
+            "ratsol-core failed ({}):\n{}",
+            out.status,
+            tail(&printed, 30)
+        ));
+    }
+    std::fs::read_to_string(request.output)
+        .map_err(|e| format!("ratsol-core wrote no result at {}: {e}", request.output.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn needs_a_checkout_with_the_core() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(locate(None, None).is_err());
+        let err = locate(Some(dir.path()), None).unwrap_err();
+        assert!(err.contains("not a checkout of ratsol-lean"), "{err}");
+        let main = dir.path().join("Ratsol").join("Verify");
+        std::fs::create_dir_all(&main).unwrap();
+        std::fs::write(main.join("Main.lean"), "").unwrap();
+        assert_eq!(locate(None, Some(dir.path().to_path_buf())), Ok(dir.path().to_path_buf()));
+        assert_eq!(locate(Some(dir.path()), Some("/elsewhere".into())), Ok(dir.path().to_path_buf()));
+    }
+
+    #[test]
+    fn passes_every_input() {
+        let args = arguments(&Request {
+            solc_output: Path::new("/w/solc-output.json"),
+            contract: "Owner",
+            spec: Path::new("/s/Owner.spec"),
+            work_dir: Path::new("/w/lean"),
+            output: Path::new("/w/result.json"),
+            max_heartbeats: 7,
+        });
+        assert_eq!(
+            args.join(" "),
+            "exe ratsol-core verify --solc-output /w/solc-output.json --contract Owner \
+             --spec /s/Owner.spec --work-dir /w/lean --output /w/result.json --max-heartbeats 7"
+        );
+    }
+
+    #[test]
+    fn keeps_the_last_lines() {
+        assert_eq!(tail("a\nb\nc\n", 2), "b\nc");
+        assert_eq!(tail("a", 5), "a");
+    }
+}
