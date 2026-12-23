@@ -38,7 +38,7 @@ Hashes
   creation bytecode  keccak256 …
   runtime bytecode   keccak256 …
 
-A PROVED result relies on, without proof:
+This result relies on, without proof:
   - …
 ```
 
@@ -64,6 +64,8 @@ The source unit is named by its path as given on the command line. `solc` writes
 | `UNKNOWN` | The theorem was not proved, which says nothing either way. The report lists the goals left open for each function |
 | `UNSUPPORTED` | The contract or its Yul is outside the supported subset |
 | `ERROR` | The input cannot be verified as given (a compile error, a specification that does not check, another compiler, …) |
+
+The report lists what the result relies on without proof (the trusted computing base and the assumptions of the model) only for a `PROVED` result, since nothing else is claimed. The JSON result always has the list.
 
 With `--json`, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v0.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v0.schema.json) in ratsol-lean. Its README describes every field. If the CLI gets no result from the core (no `solc`, a `solc` that is not the pinned binary, no ratsol-lean checkout, or `ratsol-core` itself failed), it writes an `ERROR` result of its own in the same form. That result has the reason and nothing else: `trusted` is empty, because the list comes from the core.
 

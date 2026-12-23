@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::result::{FunctionStatus, VerifyResult};
+use crate::result::{FunctionStatus, Status, VerifyResult};
 
 /// What was verified against what, for the report's first line.
 pub struct Subject<'a> {
@@ -125,8 +125,9 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
         }
     }
 
-    if !r.trusted.is_empty() {
-        let _ = writeln!(out, "\nA PROVED result relies on, without proof:");
+    // what the result relies on matters only for a proof; the JSON keeps the list for every status
+    if r.status == Status::Proved && !r.trusted.is_empty() {
+        let _ = writeln!(out, "\nThis result relies on, without proof:");
         for t in &r.trusted {
             let _ = writeln!(out, "  - {t}");
         }
@@ -161,7 +162,7 @@ mod tests {
         assert!(text.contains(
             "  runtime bytecode   keccak256 d8044d60cd2f04ca28d89a996cb4cc8ccef920ec1129516a3e595c3f07c299c1\n"
         ));
-        assert!(text.contains("A PROVED result relies on, without proof:\n  - The specification"));
+        assert!(text.contains("This result relies on, without proof:\n  - The specification"));
     }
 
     #[test]
@@ -175,6 +176,7 @@ mod tests {
         assert!(text.contains("              ⊢ False\n"));
         assert!(text.contains("  proved    owner()\n"));
         assert!(text.contains("sorryAx"));
+        assert!(!text.contains("relies on"), "{text}");
     }
 
     #[test]
@@ -184,6 +186,9 @@ mod tests {
             text.contains("'OwnerBuggy'\n\nCompiler  solc 0.8.39"),
             "{text}"
         );
+        // the core's ERROR has the trusted list, which the report leaves out
+        assert!(text.contains(": ERROR\n"));
+        assert!(!text.contains("relies on"), "{text}");
     }
 
     #[test]
