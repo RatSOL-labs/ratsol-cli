@@ -63,8 +63,11 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
         }
     }
 
+    if r.theorem.is_some() || r.compiler.is_some() {
+        out.push('\n');
+    }
     if let Some(t) = &r.theorem {
-        let _ = writeln!(out, "\nTheorem   {}: {}", t.name, t.statement);
+        let _ = writeln!(out, "Theorem   {}: {}", t.name, t.statement);
         let axioms = if t.axioms.is_empty() {
             "none".to_string()
         } else {
@@ -172,6 +175,15 @@ mod tests {
         assert!(text.contains("              ⊢ False\n"));
         assert!(text.contains("  proved    owner()\n"));
         assert!(text.contains("sorryAx"));
+    }
+
+    #[test]
+    fn separates_the_compiler_from_the_reason() {
+        let text = render(&OWNER, &fixture("owner-buggy-error.json"));
+        assert!(
+            text.contains("'OwnerBuggy'\n\nCompiler  solc 0.8.39"),
+            "{text}"
+        );
     }
 
     #[test]
