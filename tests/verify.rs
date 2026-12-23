@@ -131,6 +131,28 @@ fn the_report_names_the_status() {
 
 #[test]
 #[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn any_source_path_is_proved() {
+    // a directory whose name ends with a hyphen: the source unit's name holds the characters that
+    // end a Lean comment
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("x-")).unwrap();
+    std::fs::copy(
+        examples_dir().join("src").join("Owner.sol"),
+        dir.path().join("x-").join("Owner.sol"),
+    )
+    .unwrap();
+    let spec = examples_dir().join("spec").join("Owner.spec");
+    let (code, r) = verify_json(
+        dir.path(),
+        &["x-/Owner.sol", "--spec", spec.to_str().unwrap()],
+    );
+    assert_eq!(r["status"], "PROVED", "{r:#}");
+    assert_eq!(code, 0);
+    assert_eq!(r["contract"]["source"], "x-/Owner.sol");
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
 fn a_mutant_is_not_proved() {
     // Owner's specification, for the mutant without the access check
     let spec = std::fs::read_to_string(examples_dir().join("spec").join("Owner.spec"))
