@@ -62,9 +62,9 @@ The source unit is named by its path as given on the command line. `solc` writes
 
 | Status | Meaning |
 |---|---|
-| `PROVED` | The Lean kernel accepted the theorem that the contract's Yul meets the specification, with the standard axioms only |
+| `PROVED` | The Lean kernel accepted the theorem that the contract's Yul meets the specification, with the standard axioms only, and accepted it again when `leanchecker` replayed the proof without the SMT solver's library, whose proofs the core rebuilds in Lean |
 | `DISPROVED` | The theorem was not proved, and a function has a counterexample: a call that `cvc5` proposed and the Lean core replayed on the semantics and found to break the function's specification. The report shows the call, the ghost variables' values and the storage before it, and any other value a `forall` was tried on, under the function |
-| `UNKNOWN` | The theorem was neither proved nor disproved, which says nothing either way. The report lists the goals left open for each function. A specification with an invariant is also `UNKNOWN` when every function is proved, since that the deployment establishes the invariant is not proved automatically yet; the report gives that reason |
+| `UNKNOWN` | The theorem was neither proved nor disproved, which says nothing either way. The report lists the goals left open for each function, and its reason says why the SMT solver did not close them. A specification with an invariant is also `UNKNOWN` when every function is proved, since that the deployment establishes the invariant is not proved automatically yet; the report gives that reason |
 | `UNSUPPORTED` | The contract or its Yul is outside the supported subset |
 | `ERROR` | The input cannot be verified as given (a compile error, a specification that does not check, another compiler, …) |
 

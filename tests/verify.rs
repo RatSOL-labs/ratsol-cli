@@ -12,7 +12,7 @@
 //! The tests that look for counterexamples also need the official cvc5 1.5.0 binary, given in
 //! `RATSOL_CVC5`. Every other test runs without cvc5, whatever `RATSOL_CVC5` and `PATH` hold.
 //!
-//! Each proof takes several seconds and up to 2.3 GB of memory, so they run one at a time. Every
+//! Each proof takes several seconds and up to 3.2 GB of memory, so they run one at a time. Every
 //! JSON result is checked against the schema in the ratsol-lean checkout.
 
 use std::ffi::{OsStr, OsString};
@@ -285,9 +285,14 @@ fn a_mutant_is_not_proved() {
     );
     assert_eq!(r["status"], "UNKNOWN", "{r:#}");
     assert_eq!(code, 1);
-    assert_eq!(
-        r["reason"],
-        "1 of 2 functions not proved: setOwner(address)"
+    // the core tried its SMT solver on the open goal: the second line says why it did not close
+    // it, in the solver's words, which may change with the solver or the time it had
+    let reason = r["reason"].as_str().unwrap();
+    let (first, solver) = reason.split_once('\n').expect(reason);
+    assert_eq!(first, "1 of 2 functions not proved: setOwner(address)");
+    assert!(
+        solver.starts_with("setOwner(address): the solver did not close 1 goal: "),
+        "{reason}"
     );
     let set_owner = &r["functions"][0];
     assert_eq!(set_owner["status"], "open");
