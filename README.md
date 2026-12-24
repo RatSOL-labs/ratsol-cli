@@ -63,7 +63,7 @@ The source unit is named by its path as given on the command line. `solc` writes
 | Status | Meaning |
 |---|---|
 | `PROVED` | The Lean kernel accepted the theorem that the contract's Yul meets the specification, with the standard axioms only |
-| `DISPROVED` | The theorem was not proved, and a function has a counterexample: a call that `cvc5` proposed and the Lean core replayed on the semantics and found to break the function's specification. The report shows the call, the storage before it and any other value a `forall` was tried on under the function |
+| `DISPROVED` | The theorem was not proved, and a function has a counterexample: a call that `cvc5` proposed and the Lean core replayed on the semantics and found to break the function's specification. The report shows the call, the ghost variables' values and the storage before it, and any other value a `forall` was tried on, under the function |
 | `UNKNOWN` | The theorem was neither proved nor disproved, which says nothing either way. The report lists the goals left open for each function |
 | `UNSUPPORTED` | The contract or its Yul is outside the supported subset |
 | `ERROR` | The input cannot be verified as given (a compile error, a specification that does not check, another compiler, …) |
