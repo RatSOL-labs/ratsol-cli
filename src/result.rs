@@ -143,6 +143,16 @@ pub struct Counterexample {
     pub witnesses: Vec<String>,
     /// The revert data, if the call reverted.
     pub revert_data: Option<String>,
+    /// The ghost variables' values before the call, in the order they are declared.
+    #[serde(default)]
+    pub ghosts: Vec<Ghost>,
+}
+
+/// The value of a ghost variable before the call, in decimal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ghost {
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -294,6 +304,8 @@ mod tests {
                 .all(|w| matches!(w, StorageWord::Slot { slot, .. } if slot == "0"))
         );
         assert_eq!(cx.revert_data, None);
+        // a result from before ghost variables were reported reads as having none
+        assert!(cx.ghosts.is_empty());
         assert_eq!(r.functions[1].counterexample, None);
         assert!(!r.trusted.is_empty());
     }
@@ -309,6 +321,19 @@ mod tests {
                 key: "5".into(),
                 word: "1".into()
             }
+        );
+    }
+
+    #[test]
+    fn reads_ghost_values() {
+        let g: Vec<Ghost> =
+            serde_json::from_str(r#"[{"name": "withdrawn", "value": "-1"}]"#).unwrap();
+        assert_eq!(
+            g,
+            vec![Ghost {
+                name: "withdrawn".into(),
+                value: "-1".into()
+            }]
         );
     }
 

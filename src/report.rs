@@ -28,6 +28,9 @@ fn counterexample(out: &mut String, cx: &Counterexample) {
     for a in &cx.args {
         let _ = writeln!(out, "              {:<12} {} ({})", a.name, a.value, a.ty);
     }
+    for g in &cx.ghosts {
+        let _ = writeln!(out, "              {:<12} {} (ghost)", g.name, g.value);
+    }
     let mut label = "storage";
     for w in &cx.storage {
         let place = match w {
@@ -176,6 +179,7 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::result::Ghost;
 
     fn fixture(name: &str) -> VerifyResult {
         let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -259,6 +263,30 @@ mod tests {
              key 5: 9\n                           every other slot: 0\n              witnesses    \
              3, 11\n              revert data  0x4e487b71\n"
         ), "{text}");
+    }
+
+    #[test]
+    fn reports_ghost_values() {
+        let mut r = fixture("owner-buggy-disproved.json");
+        let cx = r.functions[0].counterexample.as_mut().unwrap();
+        cx.ghosts = vec![
+            Ghost {
+                name: "deposited".into(),
+                value: "1".into(),
+            },
+            Ghost {
+                name: "withdrawn".into(),
+                value: "-2".into(),
+            },
+        ];
+        let text = render(&OWNER, &r);
+        assert!(
+            text.contains(
+                " (address)\n              deposited    1 (ghost)\n              withdrawn    -2 \
+                 (ghost)\n              storage "
+            ),
+            "{text}"
+        );
     }
 
     #[test]
