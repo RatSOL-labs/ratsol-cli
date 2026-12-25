@@ -1,7 +1,7 @@
 //! `ratsol spec new` end to end.
 //!
 //! The tests that are ignored by default need solc 0.8.39 (solc-select's copy, or `RATSOL_SOLC`),
-//! a ratsol-lean checkout built with `lake build ratsol-core` (`RATSOL_LEAN_DIR`, or
+//! a ratsol-lean checkout built with `ratsol setup --lean-dir` (`RATSOL_LEAN_DIR`, or
 //! `../ratsol-lean`) and ratsol-examples (`RATSOL_EXAMPLES_DIR`, or `../ratsol-examples`).
 
 use std::path::{Path, PathBuf};
@@ -52,6 +52,11 @@ fn ratsol(cwd: &Path, args: &[&str]) -> Output {
         .current_dir(cwd)
         .env("RATSOL_LEAN_DIR", sibling("RATSOL_LEAN_DIR", "ratsol-lean"))
         .env_remove("RATSOL_CVC5")
+        // nothing that `ratsol setup` installed
+        .env(
+            "RATSOL_HOME",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-home"),
+        )
         .output()
         .expect("ratsol runs")
 }

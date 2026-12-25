@@ -8,18 +8,43 @@ Ratsol aims to give Solidity smart contracts, including contracts written by AI,
 
 ## Requirements
 
-- Rust (stable).
-- `solc` 0.8.39, the official binary: `solc-select install 0.8.39`, or any copy whose SHA-256 is the one [binaries.soliditylang.org](https://binaries.soliditylang.org) lists (macOS universal binary, or Linux x86-64).
-- Optionally, `cvc5` 1.5.0, the official binary: `bin/cvc5` from the static release for the platform ([cvc5 1.5.0](https://github.com/cvc5/cvc5/releases/tag/cvc5-1.5.0): `cvc5-macOS-arm64-static.zip`, `cvc5-macOS-x86_64-static.zip` or `cvc5-Linux-x86_64-static.zip`). Without it, a contract that is not proved is `UNKNOWN`, never `DISPROVED`.
-- A checkout of [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean) built with `lake build ratsol-core` (see its README; this needs [elan](https://github.com/leanprover/elan)).
+- macOS (Apple silicon or Intel) or Linux x86-64.
+- Rust (stable), to build the command.
+- [elan](https://github.com/leanprover/elan), which installs the Lean version the core is pinned to.
+- `git` and `curl`.
+
+## Installation
+
+```bash
+cargo install --locked --git https://github.com/RatSOL-labs/ratsol-cli ratsol
+ratsol setup
+ratsol doctor
+```
+
+`ratsol setup` installs the rest into `~/.ratsol`, or `$RATSOL_HOME` if it is set:
+
+| Path | What |
+|---|---|
+| `lean/<version of ratsol>/` | [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean), at the commit this version of the command is made for, with `ratsol-core` and the `Ratsol` library built. The first build takes a while: it downloads Mathlib's build cache and several gigabytes in all |
+| `solc/0.8.39/solc` | The official `solc` 0.8.39 binary, from [binaries.soliditylang.org](https://binaries.soliditylang.org) |
+| `bin/cvc5` | The official `cvc5` binary, from the static release of [cvc5 1.5.0](https://github.com/cvc5/cvc5/releases/tag/cvc5-1.5.0) |
+
+Both binaries are checked by a SHA-256 that is part of the command, before they are run or put in place. Running `ratsol setup` again redoes only what is missing or wrong. After an upgrade of the command, run it again: `ratsol verify` does not use a core made for another version.
+
+`ratsol doctor` prints each dependency with its path, its version and whether it is right, and exits with 1 if one is missing or wrong. Foundry's `forge` is listed too, but is optional. It looks where `ratsol verify` looks, so it also checks the copies that `$RATSOL_LEAN_DIR`, `$RATSOL_SOLC` and `$RATSOL_CVC5` name.
+
+To work on the core, use a checkout of your own instead of the installed one:
+
+```bash
+ratsol setup --lean-dir /path/to/ratsol-lean       # builds the core in it
+export RATSOL_LEAN_DIR=/path/to/ratsol-lean        # selects it; setup does not remember it
+```
 
 ## Usage
 
 ```bash
-cargo build --release
-export RATSOL_LEAN_DIR=/path/to/ratsol-lean
 cd /path/to/ratsol-examples
-/path/to/ratsol-cli/target/release/ratsol verify src/Owner.sol --spec spec/Owner.spec
+ratsol verify src/Owner.sol --spec spec/Owner.spec
 ```
 
 ```text
@@ -47,9 +72,9 @@ This result relies on, without proof:
 |---|---|
 | `--spec <file>` | The specification (required) |
 | `--contract <name>` | The contract to verify; defaults to the source file's name without its extension |
-| `--solc <path>` | The `solc` binary; defaults to `$RATSOL_SOLC`, then to solc-select's copy of 0.8.39 |
-| `--cvc5 <path>` | The `cvc5` binary, to look for a counterexample; defaults to `$RATSOL_CVC5`, then to `cvc5` on `PATH` |
-| `--lean-dir <dir>` | The ratsol-lean checkout; defaults to `$RATSOL_LEAN_DIR` |
+| `--solc <path>` | The `solc` binary; defaults to `$RATSOL_SOLC`, then to the one `ratsol setup` installed, then to solc-select's copy of 0.8.39 |
+| `--cvc5 <path>` | The `cvc5` binary, to look for a counterexample; defaults to `$RATSOL_CVC5`, then to the one `ratsol setup` installed, then to `cvc5` on `PATH`. Without one, a contract that is not proved is `UNKNOWN`, never `DISPROVED` |
+| `--lean-dir <dir>` | A built checkout of ratsol-lean; defaults to `$RATSOL_LEAN_DIR`, then to the core `ratsol setup` installed |
 | `--json` | Print the result as JSON instead of a report |
 | `--keep-work-dir` | Keep the working directory (`solc`'s output, the Lean file) and print its path |
 | `--max-heartbeats <n>` | The heartbeat limit for the proof (default 4000000) |
@@ -57,6 +82,8 @@ This result relies on, without proof:
 `ratsol verify` exits with 0 if the result is `PROVED` and with 1 otherwise. A usage error exits with 2.
 
 The source unit is named by its path as given on the command line. `solc` writes that name into the Yul and the metadata, so the hashes in the report depend on it. Run the command from the project's root, so that the names match the ones your build uses.
+
+An environment variable that is empty counts as unset.
 
 ### Starting a specification
 
@@ -86,7 +113,7 @@ No clause is inferred from the code: what a function must do is for a person to 
 
 A parameter whose name a specification cannot use (it has none, or it is a keyword, has a `$` or is a state variable's) is called `arg0`, `arg1`, ... by its position. Return values the specification language cannot describe yet, such as several values, are named in a comment. `receive` and `fallback` are not listed, since the language does not cover them yet.
 
-The contract's source file is the only `<Contract>.sol` in `src/` and its subdirectories; `--source <file>` gives another. Run the command from the project's root. It uses the `solc` and the ratsol-lean checkout of `$RATSOL_SOLC` and `$RATSOL_LEAN_DIR`, as `ratsol verify` does. It exits with 0 if it wrote the file and with 1 otherwise, and never overwrites a file.
+The contract's source file is the only `<Contract>.sol` in `src/` and its subdirectories; `--source <file>` gives another. Run the command from the project's root. It finds `solc` and the Lean core as `ratsol verify` does, without the options: from `$RATSOL_SOLC` and `$RATSOL_LEAN_DIR`, or where `ratsol setup` installed them. It exits with 0 if it wrote the file and with 1 otherwise, and never overwrites a file.
 
 ## Results
 
@@ -100,9 +127,9 @@ The contract's source file is the only `<Contract>.sol` in `src/` and its subdir
 
 The report lists what the result relies on without proof (the trusted computing base and the assumptions of the model) only for a `PROVED` or a `DISPROVED` result, since nothing else is claimed. The JSON result always has the list. The solver is not on it: a counterexample is replayed before it is reported.
 
-`cvc5` must be the official 1.5.0 binary, checked by its SHA-256 and its `--version`, so that a result can be reproduced. One given with `--cvc5` or `$RATSOL_CVC5` that is not is an error; one on `PATH` that is not is left out. When no `cvc5` is used and the result is `UNKNOWN`, `ratsol verify` says why on stderr.
+`cvc5` must be the official 1.5.0 binary, checked by its SHA-256 and its `--version`, so that a result can be reproduced. One given with `--cvc5` or `$RATSOL_CVC5`, or installed by `ratsol setup`, that is not is an error; one on `PATH` that is not is left out. When no `cvc5` is used and the result is `UNKNOWN`, `ratsol verify` says why on stderr.
 
-With `--json`, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v1.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v1.schema.json) in ratsol-lean. Its README describes every field. If the CLI gets no result from the core (no `solc`, a `solc` or a `cvc5` that is not the pinned binary, no ratsol-lean checkout, or `ratsol-core` itself failed), it writes an `ERROR` result of its own in the same form. That result has the reason and nothing else: `trusted` is empty, because the list comes from the core.
+With `--json`, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v1.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v1.schema.json) in ratsol-lean. Its README describes every field. If the CLI gets no result from the core (no `solc`, a `solc` or a `cvc5` that is not the pinned binary, no usable Lean core, or `ratsol-core` itself failed), it writes an `ERROR` result of its own in the same form. That result has the reason and nothing else: `trusted` is empty, because the list comes from the core.
 
 ## How it works
 
@@ -121,8 +148,13 @@ This layer passes raw inputs to the Lean core and never transforms anything that
 |---|---|
 | `src/main.rs` | The commands, `ratsol verify` and `ratsol spec new` |
 | `src/spec_new.rs` | Finding the source file and writing the skeleton for `ratsol spec new` |
-| `src/solc.rs` | The pinned `solc`: finding it, checking it, compiling with it |
-| `src/cvc5.rs` | The pinned `cvc5`: finding it, checking it |
+| `src/setup.rs` | `ratsol setup` |
+| `src/doctor.rs` | `ratsol doctor` |
+| `src/paths.rs` | Where `ratsol setup` installs, and finding programs on `PATH` |
+| `src/install.rs` | Downloading a binary and putting it in place |
+| `src/lean_core.rs` | The pinned Lean core: fetching it, building it, checking it |
+| `src/solc.rs` | The pinned `solc`: finding it, downloading it, checking it, compiling with it |
+| `src/cvc5.rs` | The pinned `cvc5`: finding it, downloading it, checking it |
 | `src/lean.rs` | Running the Lean core from a ratsol-lean checkout |
 | `src/result.rs` | The result the core writes (schema version 1) |
 | `src/report.rs` | The report for a person |
@@ -137,6 +169,10 @@ cargo test -- --ignored     # end to end: needs solc 0.8.39, a built ratsol-lean
                             # and RATSOL_CVC5, the official cvc5 1.5.0 binary
 ```
 
-The end-to-end tests look for ratsol-lean and ratsol-examples next to this repository, or in `$RATSOL_LEAN_DIR` and `$RATSOL_EXAMPLES_DIR`. They check every JSON result against the schema. The tests of counterexamples use the `cvc5` in `$RATSOL_CVC5`; the others run without `cvc5`, whatever `$RATSOL_CVC5` and `PATH` hold.
+The end-to-end tests look for ratsol-lean and ratsol-examples next to this repository, or in `$RATSOL_LEAN_DIR` and `$RATSOL_EXAMPLES_DIR`. They check every JSON result against the schema. The tests of counterexamples use the `cvc5` in `$RATSOL_CVC5`; the others run without `cvc5`, whatever `$RATSOL_CVC5` and `PATH` hold. None of them uses what `ratsol setup` installed.
+
+The installation is tested on clean Linux and macOS runners, by `.github/workflows/installation.yml`: `cargo install`, `ratsol setup`, `ratsol doctor`, `ratsol verify` on the Owner example, which must be `PROVED`, and `ratsol spec new`.
+
+To move to another version of the core, change `COMMIT` in `src/lean_core.rs` to a commit on ratsol-lean's `main`.
 
 Foundry integration is planned for a later phase.

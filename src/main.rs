@@ -6,12 +6,18 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod cvc5;
+mod doctor;
+mod install;
 mod lean;
+mod lean_core;
+mod paths;
 mod report;
 mod result;
+mod setup;
 mod solc;
 mod spec_new;
 
+use paths::{Home, variable};
 use result::{Status, VerifyResult};
 
 #[derive(Parser)]
@@ -39,16 +45,38 @@ enum Command {
     /// Work with specifications.
     #[command(subcommand)]
     Spec(SpecCommand),
+
+    /// Install what `ratsol verify` needs.
+    ///
+    /// Installs into $RATSOL_HOME (~/.ratsol by default) the Lean core (ratsol-lean) at the commit
+    /// this version of the command is made for, built with elan and Lake, and the official solc
+    /// 0.8.39 and cvc5 1.5.0 binaries, checked by their SHA-256. Running it again redoes only what
+    /// is missing or wrong.
+    Setup(SetupArgs),
+
+    /// Check what `ratsol verify` uses.
+    ///
+    /// Prints where the Lean core, Lean, solc, cvc5 and Foundry's forge are, their versions, and
+    /// whether each is right: the core at its commit and built, the binaries by their SHA-256.
+    /// Exits with 1 if any is missing or wrong, except forge, which is optional.
+    Doctor,
+}
+
+#[derive(clap::Args)]
+struct SetupArgs {
+    /// Build the core in this checkout of ratsol-lean, instead of installing the Lean core.
+    #[arg(long)]
+    lean_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum SpecCommand {
     /// Write a skeleton specification for a contract to spec/<CONTRACT>.spec.
     ///
-    /// Compiles the contract with the pinned solc ($RATSOL_SOLC, or solc-select's copy of 0.8.39)
-    /// and asks the Lean core ($RATSOL_LEAN_DIR) for a skeleton: a block for every function a call
-    /// reaches by selector, public getters included, each with a TODO comment in place of its
-    /// clauses. Never overwrites a file. Exits with 0 if the file was written and with 1 otherwise.
+    /// Compiles the contract with the pinned solc and asks the Lean core, both found as `ratsol
+    /// verify` finds them, for a skeleton: a block for every function a call reaches by selector,
+    /// public getters included, each with a TODO comment in place of its clauses. Never overwrites
+    /// a file. Exits with 0 if the file was written and with 1 otherwise.
     New(SpecNewArgs),
 }
 
@@ -76,16 +104,19 @@ struct VerifyArgs {
     #[arg(long)]
     contract: Option<String>,
 
-    /// The solc 0.8.39 binary. Defaults to $RATSOL_SOLC, then to solc-select's copy of 0.8.39.
+    /// The solc 0.8.39 binary. Defaults to $RATSOL_SOLC, then to the one `ratsol setup` installed,
+    /// then to solc-select's copy of 0.8.39.
     #[arg(long)]
     solc: Option<PathBuf>,
 
     /// The cvc5 1.5.0 binary, to look for a counterexample when the proof leaves goals open.
-    /// Defaults to $RATSOL_CVC5, then to cvc5 on PATH if it is the official 1.5.0 binary.
+    /// Defaults to $RATSOL_CVC5, then to the one `ratsol setup` installed, then to cvc5 on PATH if
+    /// it is the official 1.5.0 binary.
     #[arg(long)]
     cvc5: Option<PathBuf>,
 
-    /// A built checkout of ratsol-lean. Defaults to $RATSOL_LEAN_DIR.
+    /// A built checkout of ratsol-lean. Defaults to $RATSOL_LEAN_DIR, then to the core `ratsol
+    /// setup` installed.
     #[arg(long)]
     lean_dir: Option<PathBuf>,
 
@@ -118,23 +149,24 @@ fn contract_name(args: &VerifyArgs) -> Option<String> {
 }
 
 /// The cvc5 for the core to ask for counterexamples, as an absolute path, or why there is none. A
-/// cvc5 given with `--cvc5` or `RATSOL_CVC5` must be the pinned binary; one found on `PATH` is
-/// left out if it is not.
-fn solver(args: &VerifyArgs) -> Result<Result<PathBuf, String>, String> {
+/// cvc5 given with `--cvc5` or `RATSOL_CVC5`, or installed in `home`, must be the pinned binary; one
+/// found on `PATH` is left out if it is not.
+fn solver(args: &VerifyArgs, home: Option<&Home>) -> Result<Result<PathBuf, String>, String> {
     let found = cvc5::locate(
         args.cvc5.as_deref(),
-        std::env::var_os("RATSOL_CVC5").map(PathBuf::from),
+        variable("RATSOL_CVC5"),
+        home.map(Home::cvc5),
         std::env::var_os("PATH").as_deref(),
     );
     let path = match found {
         None => {
             return Ok(Err(format!(
-                "no cvc5 {} found: pass --cvc5, set RATSOL_CVC5, or put the official binary on \
-                 PATH",
+                "no cvc5 {} found: run `ratsol setup`, pass --cvc5, set RATSOL_CVC5, or put the \
+                 official binary on PATH",
                 cvc5::VERSION
             )));
         }
-        Some((path, cvc5::Found::Given)) => {
+        Some((path, cvc5::Found::Chosen)) => {
             cvc5::check(&path)?;
             path
         }
@@ -148,13 +180,14 @@ fn solver(args: &VerifyArgs) -> Result<Result<PathBuf, String>, String> {
         .map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
-/// The pinned solc: `flag` (`--solc`), else `RATSOL_SOLC`, else solc-select's copy.
-fn pinned_solc(flag: Option<&Path>) -> Result<PathBuf, String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+/// The pinned solc: `flag` (`--solc`), else `RATSOL_SOLC`, else the one installed in `home`, else
+/// solc-select's copy.
+fn pinned_solc(flag: Option<&Path>, home: Option<&Home>) -> Result<PathBuf, String> {
     let path = solc::locate(
         flag,
-        std::env::var_os("RATSOL_SOLC").map(PathBuf::from),
-        home.as_deref(),
+        variable("RATSOL_SOLC"),
+        home.map(Home::solc),
+        variable("HOME").as_deref(),
     )?;
     solc::check(&path)?;
     Ok(path)
@@ -182,11 +215,13 @@ type CoreResult = (VerifyResult, String, Option<String>);
 /// Compiles the contract with the pinned solc, runs the Lean core on the output and returns its
 /// result, or why it could not.
 fn run_verify(args: &VerifyArgs, contract: &str, work: &Path) -> Result<CoreResult, String> {
-    let solc_path = pinned_solc(args.solc.as_deref())?;
-    let cvc5 = solver(args)?;
+    let home = Home::from_env().ok();
+    let solc_path = pinned_solc(args.solc.as_deref(), home.as_ref())?;
+    let cvc5 = solver(args, home.as_ref())?;
     let lean_dir = lean::locate(
         args.lean_dir.as_deref(),
-        std::env::var_os("RATSOL_LEAN_DIR").map(PathBuf::from),
+        variable("RATSOL_LEAN_DIR"),
+        home.as_ref().map(Home::lean_core),
     )?;
     let content = read_source(&args.source)?;
     let spec = std::fs::canonicalize(&args.spec)
@@ -260,6 +295,17 @@ fn verify(args: &VerifyArgs) -> ExitCode {
     }
 }
 
+/// Exits with 1 and prints why if `done` is an error.
+fn exit(done: Result<(), String>) -> ExitCode {
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("error: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Writes a skeleton specification for the contract and returns the file's path.
 fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
     let path = spec_new::spec_path(&args.contract);
@@ -268,8 +314,13 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
         Some(source) => source.clone(),
         None => spec_new::find_source(Path::new(spec_new::SOURCE_DIR), &args.contract)?,
     };
-    let solc_path = pinned_solc(None)?;
-    let lean_dir = lean::locate(None, std::env::var_os("RATSOL_LEAN_DIR").map(PathBuf::from))?;
+    let home = Home::from_env().ok();
+    let solc_path = pinned_solc(None, home.as_ref())?;
+    let lean_dir = lean::locate(
+        None,
+        variable("RATSOL_LEAN_DIR"),
+        home.as_ref().map(Home::lean_core),
+    )?;
     let content = read_source(&source)?;
     let work = tempfile::Builder::new()
         .prefix("ratsol-spec-new-")
@@ -301,6 +352,10 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Verify(args) => verify(&args),
         Command::Spec(SpecCommand::New(args)) => spec_new(&args),
+        Command::Doctor => exit(Home::from_env().and_then(|home| doctor::run(&home))),
+        Command::Setup(args) => {
+            exit(Home::from_env().and_then(|home| setup::run(&home, args.lean_dir.as_deref())))
+        }
     }
 }
 

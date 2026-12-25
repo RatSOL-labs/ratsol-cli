@@ -1,7 +1,7 @@
 //! `ratsol verify` end to end.
 //!
 //! Most of these tests need solc 0.8.39 (solc-select's copy, or `RATSOL_SOLC`) and a ratsol-lean
-//! checkout built with `lake build ratsol-core` (`RATSOL_LEAN_DIR`, or `../ratsol-lean` next to
+//! checkout built with `ratsol setup --lean-dir` (`RATSOL_LEAN_DIR`, or `../ratsol-lean` next to
 //! this repository), and they read the examples of ratsol-examples (`RATSOL_EXAMPLES_DIR`, or
 //! `../ratsol-examples`). They are ignored by default; run them with
 //!
@@ -10,7 +10,8 @@
 //! ```
 //!
 //! The tests that look for counterexamples also need the official cvc5 1.5.0 binary, given in
-//! `RATSOL_CVC5`. Every other test runs without cvc5, whatever `RATSOL_CVC5` and `PATH` hold.
+//! `RATSOL_CVC5`. Every other test runs without cvc5, whatever `RATSOL_CVC5` and `PATH` hold. No
+//! test uses what `ratsol setup` installed.
 //!
 //! Each proof takes several seconds and up to 3.2 GB of memory, so they run one at a time. Every
 //! JSON result is checked against the schema in the ratsol-lean checkout.
@@ -167,6 +168,11 @@ fn ratsol(cwd: &Path, args: &[&str]) -> (i32, String) {
         .arg(lean_dir())
         .current_dir(cwd)
         .env_remove("RATSOL_CVC5")
+        // nothing that `ratsol setup` installed
+        .env(
+            "RATSOL_HOME",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-home"),
+        )
         .env("PATH", path_without_cvc5())
         .output()
         .expect("ratsol runs");
