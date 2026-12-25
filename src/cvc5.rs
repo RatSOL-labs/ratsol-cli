@@ -8,11 +8,14 @@
 //! (github.com/cvc5/cvc5/releases/tag/cvc5-1.5.0).
 
 use std::ffi::OsStr;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
+use crate::install;
+use crate::paths::find_program;
 use crate::solc::hex;
 
 /// The pinned version.
@@ -38,6 +41,43 @@ pub fn pinned_sha256(os: &str, arch: &str) -> Option<&'static str> {
     }
 }
 
+/// The name of the official static release of the pinned version for an operating system and an
+/// architecture. The archive is this name with `.zip`, and holds one directory of this name.
+pub fn release(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("macos", "aarch64") => Some("cvc5-macOS-arm64-static"),
+        ("macos", "x86_64") => Some("cvc5-macOS-x86_64-static"),
+        ("linux", "x86_64") => Some("cvc5-Linux-x86_64-static"),
+        _ => None,
+    }
+}
+
+/// Downloads the official static release for this platform and writes its `bin/cvc5` to `to`. The
+/// binary is not checked here: see `check`.
+pub fn download(to: &Path) -> Result<(), String> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let name = release(os, arch)
+        .ok_or_else(|| format!("there is no official cvc5 {VERSION} binary for {os} on {arch}"))?;
+    let url = format!("https://github.com/cvc5/cvc5/releases/download/cvc5-{VERSION}/{name}.zip");
+    let dir = tempfile::tempdir().map_err(|e| format!("cannot create a directory: {e}"))?;
+    let archive = dir.path().join("cvc5.zip");
+    install::download(&url, &archive)?;
+    extract(&archive, &format!("{name}/bin/cvc5"), to).map_err(|e| format!("{url}: {e}"))
+}
+
+/// Writes the file `entry` of the zip archive `archive` to `to`.
+fn extract(archive: &Path, entry: &str, to: &Path) -> Result<(), String> {
+    let file = File::open(archive).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut from = zip
+        .by_name(entry)
+        .map_err(|e| format!("cannot read {entry}: {e}"))?;
+    let mut to = File::create(to).map_err(|e| e.to_string())?;
+    std::io::copy(&mut from, &mut to)
+        .map(|_| ())
+        .map_err(|e| format!("cannot extract {entry}: {e}"))
+}
+
 /// How the cvc5 to use was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
@@ -60,10 +100,7 @@ pub fn locate(
     if let Some(p) = env {
         return Some((p, Found::Given));
     }
-    std::env::split_paths(path?)
-        .map(|dir| dir.join("cvc5"))
-        .find(|p| p.is_file())
-        .map(|p| (p, Found::OnPath))
+    find_program("cvc5", path).map(|p| (p, Found::OnPath))
 }
 
 /// Checks that `path` is the official binary of the pinned version for this platform, by its
@@ -103,6 +140,8 @@ pub fn check(path: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
 
     #[test]
@@ -121,6 +160,37 @@ mod tests {
         );
         assert_eq!(pinned_sha256("linux", "aarch64"), None);
         assert_eq!(pinned_sha256("windows", "x86_64"), None);
+    }
+
+    #[test]
+    fn downloads_what_it_pins() {
+        for os in ["macos", "linux", "windows"] {
+            for arch in ["x86_64", "aarch64"] {
+                assert_eq!(
+                    release(os, arch).is_some(),
+                    pinned_sha256(os, arch).is_some(),
+                    "{os} on {arch}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn extracts_one_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        for (name, text) in [("r/README", "no"), ("r/bin/cvc5", "yes")] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let to = dir.path().join("cvc5");
+        extract(&archive, "r/bin/cvc5", &to).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "yes");
+        assert!(extract(&archive, "r/bin/z3", &to).is_err());
+        assert!(extract(&to, "r/bin/cvc5", &archive).is_err());
     }
 
     #[test]

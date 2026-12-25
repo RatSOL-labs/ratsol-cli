@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use crate::cvc5;
 use crate::install;
 use crate::paths::{Home, find_program};
 use crate::solc;
@@ -19,7 +20,8 @@ pub fn run(home: &Home) -> Result<(), String> {
             ));
         }
     }
-    binary("solc", &home.solc(), solc::check, solc::download)
+    binary("solc", &home.solc(), solc::check, solc::download)?;
+    binary("cvc5", &home.cvc5(), cvc5::check, cvc5::download)
 }
 
 /// Installs the binary `name` at `to` with `fetch`, unless `check` accepts the one there.

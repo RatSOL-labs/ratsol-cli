@@ -40,8 +40,8 @@ enum Command {
 
     /// Install what `ratsol verify` needs.
     ///
-    /// Installs the official solc 0.8.39 binary, checked by its SHA-256, into $RATSOL_HOME
-    /// (~/.ratsol by default). Running it again redoes only what is missing or wrong.
+    /// Installs the official solc 0.8.39 and cvc5 1.5.0 binaries, checked by their SHA-256, into
+    /// $RATSOL_HOME (~/.ratsol by default). Running it again redoes only what is missing or wrong.
     Setup,
 }
 

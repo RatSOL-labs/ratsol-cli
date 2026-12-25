@@ -31,6 +31,11 @@ impl Home {
     pub fn solc(&self) -> PathBuf {
         self.0.join("solc").join(solc::VERSION).join("solc")
     }
+
+    /// The installed cvc5.
+    pub fn cvc5(&self) -> PathBuf {
+        self.0.join("bin").join("cvc5")
+    }
 }
 
 /// The file named `program` in the first of the directories of `path` (`PATH`) that has one.
