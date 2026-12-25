@@ -94,10 +94,28 @@ fn tail(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// Runs the core in `lean_dir` and returns the result it wrote, unchanged.
-pub fn run(lean_dir: &Path, request: &Request) -> Result<String, String> {
+/// The arguments of `lake` for a skeleton specification of `contract`, from solc's output
+/// `solc_output`. The core writes its result to `output`. Paths must be absolute.
+pub fn spec_new_arguments(solc_output: &Path, contract: &str, output: &Path) -> Vec<String> {
+    let path = |p: &Path| p.display().to_string();
+    vec![
+        "exe".into(),
+        "ratsol-core".into(),
+        "spec-new".into(),
+        "--solc-output".into(),
+        path(solc_output),
+        "--contract".into(),
+        contract.into(),
+        "--output".into(),
+        path(output),
+    ]
+}
+
+/// Runs `lake` with `args` in `lean_dir` and returns the result the core wrote to `output`,
+/// unchanged.
+pub fn run(lean_dir: &Path, args: &[String], output: &Path) -> Result<String, String> {
     let out = Command::new("lake")
-        .args(arguments(request))
+        .args(args)
         .current_dir(lean_dir)
         .output()
         .map_err(|e| format!("cannot run lake (is elan installed?): {e}"))?;
@@ -113,12 +131,8 @@ pub fn run(lean_dir: &Path, request: &Request) -> Result<String, String> {
             tail(&printed, 30)
         ));
     }
-    std::fs::read_to_string(request.output).map_err(|e| {
-        format!(
-            "ratsol-core wrote no result at {}: {e}",
-            request.output.display()
-        )
-    })
+    std::fs::read_to_string(output)
+        .map_err(|e| format!("ratsol-core wrote no result at {}: {e}", output.display()))
 }
 
 #[cfg(test)]
@@ -185,6 +199,20 @@ mod tests {
         assert!(
             args.join(" ")
                 .ends_with("--max-heartbeats 7 --cvc5 /bin/cvc5")
+        );
+    }
+
+    #[test]
+    fn asks_for_a_skeleton() {
+        let args = spec_new_arguments(
+            Path::new("/w/solc-output.json"),
+            "Owner",
+            Path::new("/w/result.json"),
+        );
+        assert_eq!(
+            args.join(" "),
+            "exe ratsol-core spec-new --solc-output /w/solc-output.json --contract Owner \
+             --output /w/result.json"
         );
     }
 
