@@ -23,6 +23,26 @@ contract CreatedAt {
     }
 }
 
+// Only the constructor creates a contract.
+contract Creates {
+    uint256 public x;
+
+    constructor() {
+        assembly {
+            sstore(0, create(0, 0, 0))
+        }
+    }
+}
+
+// Only the constructor reads another account's code.
+contract CodeHash {
+    bool public x;
+
+    constructor() {
+        x = msg.sender.codehash == 0;
+    }
+}
+
 contract Origin {
     address public x;
 

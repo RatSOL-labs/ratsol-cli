@@ -363,6 +363,11 @@ fn what_the_model_leaves_out_is_unsupported() {
             "the runtime code uses timestamp (block.timestamp)",
         ),
         ("CreatedAt", "the creation code uses number (block.number)"),
+        ("Creates", "the creation code uses create"),
+        (
+            "CodeHash",
+            "the creation code uses extcodehash (<address>.codehash)",
+        ),
         ("Origin", "the runtime code uses origin (tx.origin)"),
         (
             "Balance",
