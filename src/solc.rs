@@ -65,11 +65,13 @@ pub fn solc_select_path(home: &Path) -> PathBuf {
         .join(format!("solc-{VERSION}"))
 }
 
-/// The solc binary to use: `flag` (`--solc`), else `env` (`RATSOL_SOLC`), else solc-select's
-/// copy of the pinned version under `home`, if there is one.
+/// The solc binary to use: `flag` (`--solc`), else `env` (`RATSOL_SOLC`), else the first of these
+/// there is: `installed`, where `ratsol setup` installs it, and solc-select's copy of the pinned
+/// version under `home`.
 pub fn locate(
     flag: Option<&Path>,
     env: Option<PathBuf>,
+    installed: Option<PathBuf>,
     home: Option<&Path>,
 ) -> Result<PathBuf, String> {
     if let Some(path) = flag {
@@ -78,13 +80,13 @@ pub fn locate(
     if let Some(path) = env {
         return Ok(path);
     }
-    if let Some(path) = home.map(solc_select_path).filter(|p| p.is_file()) {
-        return Ok(path);
-    }
-    Err(format!(
-        "no solc {VERSION} found: pass --solc, set RATSOL_SOLC, or install it with \
-         `solc-select install {VERSION}`"
-    ))
+    [installed, home.map(solc_select_path)]
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            format!("no solc {VERSION} found: run `ratsol setup`, pass --solc or set RATSOL_SOLC")
+        })
 }
 
 /// Lowercase hexadecimal.
@@ -229,17 +231,24 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let flag = PathBuf::from("/flag/solc");
         let env = PathBuf::from("/env/solc");
+        let installed = home.path().join("installed");
+        let locate = |flag, env, installed: &PathBuf, home| {
+            super::locate(flag, env, Some(installed.clone()), home)
+        };
+        let user = Some(home.path());
         assert_eq!(
-            locate(Some(&flag), Some(env.clone()), Some(home.path())),
-            Ok(flag)
+            locate(Some(&flag), Some(env.clone()), &installed, user),
+            Ok(flag.clone())
         );
-        assert_eq!(locate(None, Some(env.clone()), Some(home.path())), Ok(env));
-        assert!(locate(None, None, Some(home.path())).is_err());
-        assert!(locate(None, None, None).is_err());
+        assert_eq!(locate(None, Some(env.clone()), &installed, user), Ok(env));
+        assert!(locate(None, None, &installed, user).is_err());
+        assert!(super::locate(None, None, None, None).is_err());
         let selected = solc_select_path(home.path());
         std::fs::create_dir_all(selected.parent().unwrap()).unwrap();
         std::fs::write(&selected, b"").unwrap();
-        assert_eq!(locate(None, None, Some(home.path())), Ok(selected));
+        assert_eq!(locate(None, None, &installed, user), Ok(selected));
+        std::fs::write(&installed, b"").unwrap();
+        assert_eq!(locate(None, None, &installed, user), Ok(installed.clone()));
     }
 
     #[test]

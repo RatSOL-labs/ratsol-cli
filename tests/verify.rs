@@ -10,7 +10,8 @@
 //! ```
 //!
 //! The tests that look for counterexamples also need the official cvc5 1.5.0 binary, given in
-//! `RATSOL_CVC5`. Every other test runs without cvc5, whatever `RATSOL_CVC5` and `PATH` hold.
+//! `RATSOL_CVC5`. Every other test runs without cvc5, whatever `RATSOL_CVC5` and `PATH` hold. No
+//! test uses what `ratsol setup` installed.
 //!
 //! Each proof takes several seconds and up to 3.2 GB of memory, so they run one at a time. Every
 //! JSON result is checked against the schema in the ratsol-lean checkout.
@@ -167,6 +168,11 @@ fn ratsol(cwd: &Path, args: &[&str]) -> (i32, String) {
         .arg(lean_dir())
         .current_dir(cwd)
         .env_remove("RATSOL_CVC5")
+        // nothing that `ratsol setup` installed
+        .env(
+            "RATSOL_HOME",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-home"),
+        )
         .env("PATH", path_without_cvc5())
         .output()
         .expect("ratsol runs");

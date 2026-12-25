@@ -8,14 +8,31 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The ratsol-lean checkout: `flag` (`--lean-dir`), else `env` (`RATSOL_LEAN_DIR`). It must hold
-/// the core's sources.
-pub fn locate(flag: Option<&Path>, env: Option<PathBuf>) -> Result<PathBuf, String> {
-    let dir = flag.map(Path::to_path_buf).or(env).ok_or_else(|| {
-        "no ratsol-lean checkout given: pass --lean-dir or set RATSOL_LEAN_DIR to a checkout of \
-         ratsol-lean built with `lake build ratsol-core`"
-            .to_string()
-    })?;
+use crate::lean_core;
+
+/// The ratsol-lean checkout: `flag` (`--lean-dir`), else `env` (`RATSOL_LEAN_DIR`), else
+/// `installed`, where `ratsol setup` installs the core. One that is given must hold the core's
+/// sources; the installed one must be complete, and the one for this version of the command.
+pub fn locate(
+    flag: Option<&Path>,
+    env: Option<PathBuf>,
+    installed: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    let Some(dir) = flag.map(Path::to_path_buf).or(env) else {
+        return match installed.filter(|dir| dir.is_dir()) {
+            Some(dir) if lean_core::is_installed(&dir) => Ok(dir),
+            Some(dir) => Err(format!(
+                "the Lean core in {} is incomplete, or not the one this version of ratsol runs: \
+                 run `ratsol setup`",
+                dir.display()
+            )),
+            None => Err(
+                "no Lean core found: run `ratsol setup`, or pass --lean-dir or set \
+                 RATSOL_LEAN_DIR to a checkout of ratsol-lean built with `lake build ratsol-core`"
+                    .to_string(),
+            ),
+        };
+    };
     if !dir
         .join("Ratsol")
         .join("Verify")
@@ -111,20 +128,33 @@ mod tests {
     #[test]
     fn needs_a_checkout_with_the_core() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(locate(None, None).is_err());
-        let err = locate(Some(dir.path()), None).unwrap_err();
+        assert!(locate(None, None, None).is_err());
+        let err = locate(Some(dir.path()), None, None).unwrap_err();
         assert!(err.contains("not a checkout of ratsol-lean"), "{err}");
         let main = dir.path().join("Ratsol").join("Verify");
         std::fs::create_dir_all(&main).unwrap();
         std::fs::write(main.join("Main.lean"), "").unwrap();
         assert_eq!(
-            locate(None, Some(dir.path().to_path_buf())),
+            locate(None, Some(dir.path().to_path_buf()), None),
             Ok(dir.path().to_path_buf())
         );
         assert_eq!(
-            locate(Some(dir.path()), Some("/elsewhere".into())),
+            locate(Some(dir.path()), Some("/elsewhere".into()), None),
             Ok(dir.path().to_path_buf())
         );
+    }
+
+    #[test]
+    fn uses_the_installed_core_only_if_it_is_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = dir.path().join("core");
+        let err = locate(None, None, Some(core.clone())).unwrap_err();
+        assert!(err.starts_with("no Lean core found"), "{err}");
+        std::fs::create_dir_all(core.join(".lake")).unwrap();
+        let err = locate(None, None, Some(core.clone())).unwrap_err();
+        assert!(err.contains("is incomplete"), "{err}");
+        std::fs::write(core.join(".lake").join("ratsol-commit"), lean_core::COMMIT).unwrap();
+        assert_eq!(locate(None, None, Some(core.clone())), Ok(core));
     }
 
     #[test]

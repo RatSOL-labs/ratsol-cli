@@ -81,24 +81,30 @@ fn extract(archive: &Path, entry: &str, to: &Path) -> Result<(), String> {
 /// How the cvc5 to use was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
-    /// Given with `--cvc5` or `RATSOL_CVC5`: it must be the pinned binary.
-    Given,
+    /// Given with `--cvc5` or `RATSOL_CVC5`, or installed by `ratsol setup`: it must be the pinned
+    /// binary.
+    Chosen,
     /// Found on `PATH`: used only if it is the pinned binary.
     OnPath,
 }
 
-/// The cvc5 binary to use: `flag` (`--cvc5`), else `env` (`RATSOL_CVC5`), else a file named
-/// `cvc5` in one of the directories of `path` (`PATH`), if there is one.
+/// The cvc5 binary to use: `flag` (`--cvc5`), else `env` (`RATSOL_CVC5`), else the first of these
+/// there is: `installed`, where `ratsol setup` installs it, and a file named `cvc5` in one of the
+/// directories of `path` (`PATH`).
 pub fn locate(
     flag: Option<&Path>,
     env: Option<PathBuf>,
+    installed: Option<PathBuf>,
     path: Option<&OsStr>,
 ) -> Option<(PathBuf, Found)> {
     if let Some(p) = flag {
-        return Some((p.to_path_buf(), Found::Given));
+        return Some((p.to_path_buf(), Found::Chosen));
     }
     if let Some(p) = env {
-        return Some((p, Found::Given));
+        return Some((p, Found::Chosen));
+    }
+    if let Some(p) = installed.filter(|p| p.is_file()) {
+        return Some((p, Found::Chosen));
     }
     find_program("cvc5", path).map(|p| (p, Found::OnPath))
 }
@@ -198,23 +204,42 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let flag = PathBuf::from("/flag/cvc5");
         let env = PathBuf::from("/env/cvc5");
+        let installed = dir.path().join("installed");
         let path =
             std::env::join_paths([dir.path().join("empty"), dir.path().to_path_buf()]).unwrap();
         assert_eq!(
-            locate(Some(&flag), Some(env.clone()), Some(&path)),
-            Some((flag, Found::Given))
+            locate(
+                Some(&flag),
+                Some(env.clone()),
+                Some(installed.clone()),
+                Some(&path)
+            ),
+            Some((flag, Found::Chosen))
         );
         assert_eq!(
-            locate(None, Some(env.clone()), Some(&path)),
-            Some((env, Found::Given))
+            locate(
+                None,
+                Some(env.clone()),
+                Some(installed.clone()),
+                Some(&path)
+            ),
+            Some((env, Found::Chosen))
         );
-        assert_eq!(locate(None, None, Some(&path)), None);
-        assert_eq!(locate(None, None, None), None);
+        assert_eq!(
+            locate(None, None, Some(installed.clone()), Some(&path)),
+            None
+        );
+        assert_eq!(locate(None, None, None, None), None);
         let on_path = dir.path().join("cvc5");
         std::fs::write(&on_path, b"").unwrap();
         assert_eq!(
-            locate(None, None, Some(&path)),
+            locate(None, None, Some(installed.clone()), Some(&path)),
             Some((on_path, Found::OnPath))
+        );
+        std::fs::write(&installed, b"").unwrap();
+        assert_eq!(
+            locate(None, None, Some(installed.clone()), Some(&path)),
+            Some((installed, Found::Chosen))
         );
     }
 

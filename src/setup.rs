@@ -44,7 +44,7 @@ pub fn run(home: &Home, lean_dir: Option<&Path>) -> Result<(), String> {
 
 /// Builds the core in the checkout `dir`, if it is not built, and says how to use it.
 fn checkout(dir: &Path) -> Result<(), String> {
-    let dir = lean::locate(Some(dir), None)?;
+    let dir = lean::locate(Some(dir), None, None)?;
     let dir =
         std::fs::canonicalize(&dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
     if lean_core::is_built(&dir) {

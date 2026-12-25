@@ -15,6 +15,7 @@ mod result;
 mod setup;
 mod solc;
 
+use paths::Home;
 use result::{Status, VerifyResult};
 
 #[derive(Parser)]
@@ -68,16 +69,19 @@ struct VerifyArgs {
     #[arg(long)]
     contract: Option<String>,
 
-    /// The solc 0.8.39 binary. Defaults to $RATSOL_SOLC, then to solc-select's copy of 0.8.39.
+    /// The solc 0.8.39 binary. Defaults to $RATSOL_SOLC, then to the one `ratsol setup` installed,
+    /// then to solc-select's copy of 0.8.39.
     #[arg(long)]
     solc: Option<PathBuf>,
 
     /// The cvc5 1.5.0 binary, to look for a counterexample when the proof leaves goals open.
-    /// Defaults to $RATSOL_CVC5, then to cvc5 on PATH if it is the official 1.5.0 binary.
+    /// Defaults to $RATSOL_CVC5, then to the one `ratsol setup` installed, then to cvc5 on PATH if
+    /// it is the official 1.5.0 binary.
     #[arg(long)]
     cvc5: Option<PathBuf>,
 
-    /// A built checkout of ratsol-lean. Defaults to $RATSOL_LEAN_DIR.
+    /// A built checkout of ratsol-lean. Defaults to $RATSOL_LEAN_DIR, then to the core `ratsol
+    /// setup` installed.
     #[arg(long)]
     lean_dir: Option<PathBuf>,
 
@@ -110,23 +114,24 @@ fn contract_name(args: &VerifyArgs) -> Option<String> {
 }
 
 /// The cvc5 for the core to ask for counterexamples, as an absolute path, or why there is none. A
-/// cvc5 given with `--cvc5` or `RATSOL_CVC5` must be the pinned binary; one found on `PATH` is
-/// left out if it is not.
-fn solver(args: &VerifyArgs) -> Result<Result<PathBuf, String>, String> {
+/// cvc5 given with `--cvc5` or `RATSOL_CVC5`, or installed in `home`, must be the pinned binary; one
+/// found on `PATH` is left out if it is not.
+fn solver(args: &VerifyArgs, home: Option<&Home>) -> Result<Result<PathBuf, String>, String> {
     let found = cvc5::locate(
         args.cvc5.as_deref(),
         std::env::var_os("RATSOL_CVC5").map(PathBuf::from),
+        home.map(Home::cvc5),
         std::env::var_os("PATH").as_deref(),
     );
     let path = match found {
         None => {
             return Ok(Err(format!(
-                "no cvc5 {} found: pass --cvc5, set RATSOL_CVC5, or put the official binary on \
-                 PATH",
+                "no cvc5 {} found: run `ratsol setup`, pass --cvc5, set RATSOL_CVC5, or put the \
+                 official binary on PATH",
                 cvc5::VERSION
             )));
         }
-        Some((path, cvc5::Found::Given)) => {
+        Some((path, cvc5::Found::Chosen)) => {
             cvc5::check(&path)?;
             path
         }
@@ -147,17 +152,20 @@ type CoreResult = (VerifyResult, String, Option<String>);
 /// Compiles the contract with the pinned solc, runs the Lean core on the output and returns its
 /// result, or why it could not.
 fn run_verify(args: &VerifyArgs, contract: &str, work: &Path) -> Result<CoreResult, String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = Home::from_env().ok();
+    let user_home = std::env::var_os("HOME").map(PathBuf::from);
     let solc_path = solc::locate(
         args.solc.as_deref(),
         std::env::var_os("RATSOL_SOLC").map(PathBuf::from),
-        home.as_deref(),
+        home.as_ref().map(Home::solc),
+        user_home.as_deref(),
     )?;
     solc::check(&solc_path)?;
-    let cvc5 = solver(args)?;
+    let cvc5 = solver(args, home.as_ref())?;
     let lean_dir = lean::locate(
         args.lean_dir.as_deref(),
         std::env::var_os("RATSOL_LEAN_DIR").map(PathBuf::from),
+        home.as_ref().map(Home::lean_core),
     )?;
     let content = std::fs::read_to_string(&args.source)
         .map_err(|e| format!("cannot read {}: {e}", args.source.display()))?;
@@ -252,9 +260,9 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Verify(args) => verify(&args),
-        Command::Setup(args) => exit(
-            paths::Home::from_env().and_then(|home| setup::run(&home, args.lean_dir.as_deref())),
-        ),
+        Command::Setup(args) => {
+            exit(Home::from_env().and_then(|home| setup::run(&home, args.lean_dir.as_deref())))
+        }
     }
 }
 
