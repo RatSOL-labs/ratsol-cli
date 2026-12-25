@@ -99,7 +99,8 @@ pub fn parse(json: &str) -> Result<String, String> {
     })
 }
 
-/// Writes `text` to the new file `path`, and creates its directory if there is none.
+/// Writes `text` to the new file `path`, and creates its directory if there is none. A file that
+/// could not be written in full is removed, so that it does not stand in the way of the next run.
 pub fn write_new(path: &Path, text: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
@@ -113,8 +114,11 @@ pub fn write_new(path: &Path, text: &str) -> Result<(), String> {
             ErrorKind::AlreadyExists => exists(path),
             _ => format!("cannot create {}: {e}", path.display()),
         })?;
-    file.write_all(text.as_bytes())
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+    file.write_all(text.as_bytes()).map_err(|e| {
+        // the write's error is the one to report
+        let _ = std::fs::remove_file(path);
+        format!("cannot write {}: {e}", path.display())
+    })
 }
 
 #[cfg(test)]
