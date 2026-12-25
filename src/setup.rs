@@ -1,0 +1,40 @@
+//! `ratsol setup`: installing what `ratsol verify` needs.
+
+use std::path::Path;
+
+use crate::install;
+use crate::paths::{Home, find_program};
+use crate::solc;
+
+/// The programs `ratsol setup` runs, and where each comes from.
+const PROGRAMS: [(&str, &str); 1] = [("curl", "https://curl.se")];
+
+/// Installs into `home` what is missing or wrong there.
+pub fn run(home: &Home) -> Result<(), String> {
+    let path = std::env::var_os("PATH");
+    for (program, source) in PROGRAMS {
+        if find_program(program, path.as_deref()).is_none() {
+            return Err(format!(
+                "{program} not found on PATH; install it from {source} and run ratsol setup again"
+            ));
+        }
+    }
+    binary("solc", &home.solc(), solc::check, solc::download)
+}
+
+/// Installs the binary `name` at `to` with `fetch`, unless `check` accepts the one there.
+fn binary(
+    name: &str,
+    to: &Path,
+    check: fn(&Path) -> Result<(), String>,
+    fetch: fn(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    if check(to).is_ok() {
+        println!("{name}: already installed at {}", to.display());
+        return Ok(());
+    }
+    println!("{name}: downloading");
+    install::executable(to, fetch, check)?;
+    println!("{name}: installed at {}", to.display());
+    Ok(())
+}

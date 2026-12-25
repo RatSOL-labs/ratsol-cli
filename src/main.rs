@@ -6,9 +6,12 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod cvc5;
+mod install;
 mod lean;
+mod paths;
 mod report;
 mod result;
+mod setup;
 mod solc;
 
 use result::{Status, VerifyResult};
@@ -34,6 +37,12 @@ enum Command {
     /// (1.5.0) for a counterexample and replays it. Exits with 0 if the result is PROVED and with 1
     /// otherwise.
     Verify(VerifyArgs),
+
+    /// Install what `ratsol verify` needs.
+    ///
+    /// Installs the official solc 0.8.39 binary, checked by its SHA-256, into $RATSOL_HOME
+    /// (~/.ratsol by default). Running it again redoes only what is missing or wrong.
+    Setup,
 }
 
 #[derive(clap::Args)]
@@ -218,10 +227,22 @@ fn verify(args: &VerifyArgs) -> ExitCode {
     }
 }
 
+/// Exits with 1 and prints why if `done` is an error.
+fn exit(done: Result<(), String>) -> ExitCode {
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("error: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Verify(args) => verify(&args),
+        Command::Setup => exit(paths::Home::from_env().and_then(|home| setup::run(&home))),
     }
 }
 
@@ -234,7 +255,9 @@ mod tests {
         assert_eq!(source_name(Path::new("./src/Owner.sol")), "src/Owner.sol");
         assert_eq!(source_name(Path::new("/abs/Owner.sol")), "/abs/Owner.sol");
         let args = Cli::parse_from(["ratsol", "verify", "src/Owner.sol", "--spec", "s.spec"]);
-        let Command::Verify(args) = args.command;
+        let Command::Verify(args) = args.command else {
+            panic!("not the verify command");
+        };
         assert_eq!(contract_name(&args).as_deref(), Some("Owner"));
         let args = Cli::parse_from([
             "ratsol",
@@ -245,7 +268,9 @@ mod tests {
             "--contract",
             "Other",
         ]);
-        let Command::Verify(args) = args.command;
+        let Command::Verify(args) = args.command else {
+            panic!("not the verify command");
+        };
         assert_eq!(contract_name(&args).as_deref(), Some("Other"));
     }
 }

@@ -12,6 +12,8 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::install;
+
 /// The pinned version.
 pub const VERSION: &str = "0.8.39";
 
@@ -32,6 +34,27 @@ pub fn pinned_sha256(os: &str, arch: &str) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+/// Where binaries.soliditylang.org has the official binary of the pinned version for an operating
+/// system and an architecture.
+pub fn url(os: &str, arch: &str) -> Option<String> {
+    let platform = match (os, arch) {
+        ("macos", "x86_64" | "aarch64") => "macosx-amd64",
+        ("linux", "x86_64") => "linux-amd64",
+        _ => return None,
+    };
+    Some(format!(
+        "https://binaries.soliditylang.org/{platform}/solc-{platform}-v{LONG_VERSION}"
+    ))
+}
+
+/// Downloads the official binary for this platform to `to`. It is not checked here: see `check`.
+pub fn download(to: &Path) -> Result<(), String> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let url = url(os, arch)
+        .ok_or_else(|| format!("there is no official solc {VERSION} binary for {os} on {arch}"))?;
+    install::download(&url, to)
 }
 
 /// Where solc-select keeps the pinned version under the home directory `home`.
@@ -179,6 +202,26 @@ mod tests {
         );
         assert_eq!(pinned_sha256("linux", "aarch64"), None);
         assert_eq!(pinned_sha256("windows", "x86_64"), None);
+    }
+
+    #[test]
+    fn downloads_what_it_pins() {
+        for os in ["macos", "linux", "windows"] {
+            for arch in ["x86_64", "aarch64"] {
+                assert_eq!(
+                    url(os, arch).is_some(),
+                    pinned_sha256(os, arch).is_some(),
+                    "{os} on {arch}"
+                );
+            }
+        }
+        assert_eq!(
+            url("linux", "x86_64").as_deref(),
+            Some(
+                "https://binaries.soliditylang.org/linux-amd64/\
+                 solc-linux-amd64-v0.8.39+commit.ce47f2c8"
+            )
+        );
     }
 
     #[test]
