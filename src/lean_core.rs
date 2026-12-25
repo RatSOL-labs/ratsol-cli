@@ -41,8 +41,8 @@ fn command(program: impl AsRef<OsStr>, dir: &Path) -> Command {
 /// git on the repository whose top directory is `dir`, never on one that `dir` is inside of.
 fn git(dir: &Path) -> Command {
     let mut git = command("git", dir);
-    git.arg("--git-dir").arg(dir.join(".git"));
-    git.arg("--work-tree").arg(dir);
+    // relative to `dir`, where it runs
+    git.args(["--git-dir", ".git", "--work-tree", "."]);
     git
 }
 
@@ -218,6 +218,15 @@ mod tests {
         std::fs::write(dir.path().join("a"), "2").unwrap();
         assert!(!is_unmodified(dir.path()));
         assert!(!is_pinned(dir.path()));
+    }
+
+    #[test]
+    fn reads_a_repository_named_by_a_relative_path() {
+        let dir = tempfile::Builder::new().tempdir_in(".").unwrap();
+        repository(dir.path());
+        let relative = Path::new(dir.path().file_name().unwrap());
+        assert!(head(relative).is_some());
+        assert!(is_unmodified(relative));
     }
 
     #[test]

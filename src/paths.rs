@@ -43,11 +43,13 @@ impl Home {
     }
 }
 
-/// The file named `program` in the first of the directories of `path` (`PATH`) that has one.
+/// The file named `program` in the first of the directories of `path` (`PATH`) that has one, as an
+/// absolute path, since it may be run in another directory.
 pub fn find_program(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     std::env::split_paths(path?)
         .map(|dir| dir.join(program))
         .find(|p| p.is_file())
+        .and_then(|p| std::path::absolute(p).ok())
 }
 
 #[cfg(test)]
