@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod cvc5;
+mod doctor;
 mod install;
 mod lean;
 mod lean_core;
@@ -47,6 +48,13 @@ enum Command {
     /// 0.8.39 and cvc5 1.5.0 binaries, checked by their SHA-256. Running it again redoes only what
     /// is missing or wrong.
     Setup(SetupArgs),
+
+    /// Check what `ratsol verify` uses.
+    ///
+    /// Prints where the Lean core, Lean, solc, cvc5 and Foundry's forge are, their versions, and
+    /// whether each is right: the core at its commit and built, the binaries by their SHA-256.
+    /// Exits with 1 if any is missing or wrong, except forge, which is optional.
+    Doctor,
 }
 
 #[derive(clap::Args)]
@@ -260,6 +268,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Verify(args) => verify(&args),
+        Command::Doctor => exit(Home::from_env().and_then(|home| doctor::run(&home))),
         Command::Setup(args) => {
             exit(Home::from_env().and_then(|home| setup::run(&home, args.lean_dir.as_deref())))
         }

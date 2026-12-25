@@ -3,6 +3,7 @@
 //! The commit is part of this command, so that the command and the core that states and checks the
 //! theorems always belong together. A tag could be moved; a commit cannot change.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -28,7 +29,7 @@ const GIT_VARIABLES: [&str; 5] = [
 ];
 
 /// `program`, to run in `dir`.
-fn command(program: &str, dir: &Path) -> Command {
+fn command(program: impl AsRef<OsStr>, dir: &Path) -> Command {
     let mut command = Command::new(program);
     command.current_dir(dir);
     for variable in GIT_VARIABLES {
@@ -102,6 +103,26 @@ pub fn is_built(dir: &Path) -> bool {
             .args(["build", "--no-build", TARGET])
             .output()
             .is_ok_and(|out| out.status.success())
+}
+
+/// The version of Lean that the core in `dir` is pinned to, as in `4.37.1`.
+pub fn wanted_lean(dir: &Path) -> Option<String> {
+    let toolchain = std::fs::read_to_string(dir.join("lean-toolchain")).ok()?;
+    let (_, version) = toolchain.trim().rsplit_once(":v")?;
+    Some(version.to_string())
+}
+
+/// The version of Lean that `lean` runs in `dir`; elan's `lean` chooses it by the directory.
+pub fn lean_version(lean: &Path, dir: &Path) -> Option<String> {
+    let out = command(lean, dir).arg("--version").output().ok()?;
+    parse_lean_version(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The version in what `lean --version` prints: `Lean (version 4.37.1, …)`.
+fn parse_lean_version(printed: &str) -> Option<String> {
+    let (_, rest) = printed.split_once("(version ")?;
+    let (version, _) = rest.split_once(',')?;
+    Some(version.to_string())
 }
 
 /// Builds the core in `dir`, with Mathlib from its build cache.
@@ -225,6 +246,18 @@ mod tests {
         assert!(!has_dependencies(dir.path()));
         manifest(&head(&package).unwrap());
         assert!(has_dependencies(dir.path()));
+    }
+
+    #[test]
+    fn reads_lean_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(wanted_lean(dir.path()), None);
+        let toolchain = "leanprover/lean4:v4.37.1\n";
+        std::fs::write(dir.path().join("lean-toolchain"), toolchain).unwrap();
+        assert_eq!(wanted_lean(dir.path()).as_deref(), Some("4.37.1"));
+        let printed = "Lean (version 4.37.1, arm64-apple-darwin24.6.0, commit 6be762c, Release)";
+        assert_eq!(parse_lean_version(printed).as_deref(), Some("4.37.1"));
+        assert_eq!(parse_lean_version("error: no such command"), None);
     }
 
     #[test]
