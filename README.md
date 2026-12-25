@@ -83,6 +83,8 @@ This result relies on, without proof:
 
 The source unit is named by its path as given on the command line. `solc` writes that name into the Yul and the metadata, so the hashes in the report depend on it. Run the command from the project's root, so that the names match the ones your build uses.
 
+An environment variable that is empty counts as unset.
+
 ## Results
 
 | Status | Meaning |

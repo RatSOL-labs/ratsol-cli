@@ -16,7 +16,7 @@ mod result;
 mod setup;
 mod solc;
 
-use paths::Home;
+use paths::{Home, variable};
 use result::{Status, VerifyResult};
 
 #[derive(Parser)]
@@ -127,7 +127,7 @@ fn contract_name(args: &VerifyArgs) -> Option<String> {
 fn solver(args: &VerifyArgs, home: Option<&Home>) -> Result<Result<PathBuf, String>, String> {
     let found = cvc5::locate(
         args.cvc5.as_deref(),
-        std::env::var_os("RATSOL_CVC5").map(PathBuf::from),
+        variable("RATSOL_CVC5"),
         home.map(Home::cvc5),
         std::env::var_os("PATH").as_deref(),
     );
@@ -161,10 +161,10 @@ type CoreResult = (VerifyResult, String, Option<String>);
 /// result, or why it could not.
 fn run_verify(args: &VerifyArgs, contract: &str, work: &Path) -> Result<CoreResult, String> {
     let home = Home::from_env().ok();
-    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    let user_home = variable("HOME");
     let solc_path = solc::locate(
         args.solc.as_deref(),
-        std::env::var_os("RATSOL_SOLC").map(PathBuf::from),
+        variable("RATSOL_SOLC"),
         home.as_ref().map(Home::solc),
         user_home.as_deref(),
     )?;
@@ -172,7 +172,7 @@ fn run_verify(args: &VerifyArgs, contract: &str, work: &Path) -> Result<CoreResu
     let cvc5 = solver(args, home.as_ref())?;
     let lean_dir = lean::locate(
         args.lean_dir.as_deref(),
-        std::env::var_os("RATSOL_LEAN_DIR").map(PathBuf::from),
+        variable("RATSOL_LEAN_DIR"),
         home.as_ref().map(Home::lean_core),
     )?;
     let content = std::fs::read_to_string(&args.source)

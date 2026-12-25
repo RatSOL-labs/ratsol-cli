@@ -5,6 +5,16 @@ use std::path::PathBuf;
 
 use crate::solc;
 
+/// The path in an environment variable's value. An empty one counts as unset.
+fn path_in(value: Option<OsString>) -> Option<PathBuf> {
+    value.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// The path in the environment variable `name`. An empty variable counts as unset.
+pub fn variable(name: &str) -> Option<PathBuf> {
+    path_in(std::env::var_os(name))
+}
+
 /// The directory `ratsol setup` installs into.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Home(PathBuf);
@@ -13,9 +23,8 @@ impl Home {
     /// `ratsol_home` (`RATSOL_HOME`), else `.ratsol` in the user's home directory `home` (`HOME`).
     /// An empty variable counts as unset. A relative path is taken from the current directory.
     pub fn locate(ratsol_home: Option<OsString>, home: Option<OsString>) -> Result<Home, String> {
-        let set = |v: Option<OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
-        let dir = set(ratsol_home)
-            .or_else(|| set(home).map(|h| h.join(".ratsol")))
+        let dir = path_in(ratsol_home)
+            .or_else(|| path_in(home).map(|h| h.join(".ratsol")))
             .ok_or("neither RATSOL_HOME nor HOME is set")?;
         std::path::absolute(&dir)
             .map(Home)

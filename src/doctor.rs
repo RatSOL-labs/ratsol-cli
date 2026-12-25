@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::paths::{Home, find_program};
+use crate::paths::{Home, find_program, variable};
 use crate::{cvc5, lean, lean_core, solc};
 
 /// One dependency, as a line of the report.
@@ -40,11 +40,6 @@ impl Line {
             problem: Some(problem),
         }
     }
-}
-
-/// The environment variable `name`, as a path.
-fn variable(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).map(PathBuf::from)
 }
 
 /// The Lean core. One that `RATSOL_LEAN_DIR` names may be at any commit, since whoever works on the
@@ -211,7 +206,7 @@ fn render(lines: &[Line], user_home: Option<&Path>) -> String {
 
 /// Prints the report. Fails if a dependency is missing or wrong.
 pub fn run(home: &Home) -> Result<(), String> {
-    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    let user_home = variable("HOME");
     let user_home = user_home.as_deref();
     let path = std::env::var_os("PATH");
     let path = path.as_deref();
