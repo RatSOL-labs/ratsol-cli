@@ -355,6 +355,48 @@ fn inheritance_is_unsupported() {
 
 #[test]
 #[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn what_the_model_leaves_out_is_unsupported() {
+    // each contract of Environment.sol, and what the reason names
+    let contracts = [
+        (
+            "Deadline",
+            "the runtime code uses timestamp (block.timestamp)",
+        ),
+        ("CreatedAt", "the creation code uses number (block.number)"),
+        ("Origin", "the runtime code uses origin (tx.origin)"),
+        (
+            "Balance",
+            "the runtime code uses selfbalance (address(this).balance)",
+        ),
+        ("Self", "the runtime code uses address (address(this))"),
+        ("Sends", "the runtime code uses gas (gasleft()), call"),
+        ("Destroys", "the runtime code uses selfdestruct"),
+    ];
+    // the contract is refused before its specification is read
+    let spec = examples_dir().join("spec").join("Owner.spec");
+    for (contract, uses) in contracts {
+        let (code, r) = verify_json(
+            &fixture(""),
+            &[
+                "Environment.sol",
+                "--contract",
+                contract,
+                "--spec",
+                spec.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(r["status"], "UNSUPPORTED", "{contract}: {r:#}");
+        assert_eq!(code, 1);
+        assert_eq!(
+            r["reason"],
+            format!("the contract depends on what ratsol verify does not model: {uses}"),
+            "{contract}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
 fn a_compile_error_is_an_error() {
     let spec = examples_dir().join("spec").join("Owner.spec");
     let (code, r) = verify_json(
