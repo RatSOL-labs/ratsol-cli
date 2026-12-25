@@ -25,7 +25,7 @@ ratsol doctor
 
 | Path | What |
 |---|---|
-| `lean/<version of ratsol>/` | [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean), at the commit this version of the command is made for, with `ratsol-core` built. The first build takes a while: it downloads Mathlib's build cache and several gigabytes in all |
+| `lean/<version of ratsol>/` | [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean), at the commit this version of the command is made for, with `ratsol-core` and the `Ratsol` library built. The first build takes a while: it downloads Mathlib's build cache and several gigabytes in all |
 | `solc/0.8.39/solc` | The official `solc` 0.8.39 binary, from [binaries.soliditylang.org](https://binaries.soliditylang.org) |
 | `bin/cvc5` | The official `cvc5` binary, from the static release of [cvc5 1.5.0](https://github.com/cvc5/cvc5/releases/tag/cvc5-1.5.0) |
 
@@ -36,7 +36,7 @@ Both binaries are checked by a SHA-256 that is part of the command, before they 
 To work on the core, use a checkout of your own instead of the installed one:
 
 ```bash
-ratsol setup --lean-dir /path/to/ratsol-lean       # builds ratsol-core in it
+ratsol setup --lean-dir /path/to/ratsol-lean       # builds the core in it
 export RATSOL_LEAN_DIR=/path/to/ratsol-lean        # selects it; setup does not remember it
 ```
 

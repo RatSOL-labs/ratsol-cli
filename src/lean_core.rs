@@ -15,8 +15,9 @@ const REPOSITORY: &str = "https://github.com/RatSOL-labs/ratsol-lean";
 /// The commit of ratsol-lean that this version of the command runs.
 pub const COMMIT: &str = "efa34d22433ad55e1b2cd41a00b2cb83bebfcbbf";
 
-/// The Lake target that `ratsol verify` runs. Building it builds all that its proofs import.
-const TARGET: &str = "ratsol-core";
+/// The Lake targets that `ratsol verify` needs: the executable it runs, with the solver, and the
+/// library. The executable does not import every module of the library that the proofs it writes do.
+const TARGETS: [&str; 2] = ["ratsol-core", "Ratsol"];
 
 /// The variables that point git at another repository than the one it is run for, as they do in a
 /// git hook. Lake runs git too, for the core's dependencies.
@@ -100,7 +101,8 @@ pub fn is_built(dir: &Path) -> bool {
     // even with `--no-build`, Lake first fetches the dependencies that are not there
     has_dependencies(dir)
         && command("lake", dir)
-            .args(["build", "--no-build", TARGET])
+            .args(["build", "--no-build"])
+            .args(TARGETS)
             .output()
             .is_ok_and(|out| out.status.success())
 }
@@ -132,8 +134,8 @@ pub fn build(dir: &Path) -> Result<(), String> {
         "lake exe cache get",
     )?;
     run(
-        command("lake", dir).args(["build", TARGET]),
-        "lake build ratsol-core",
+        command("lake", dir).arg("build").args(TARGETS),
+        "lake build",
     )
 }
 

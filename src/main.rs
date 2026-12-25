@@ -59,7 +59,7 @@ enum Command {
 
 #[derive(clap::Args)]
 struct SetupArgs {
-    /// Build ratsol-core in this checkout of ratsol-lean, instead of installing the Lean core.
+    /// Build the core in this checkout of ratsol-lean, instead of installing the Lean core.
     #[arg(long)]
     lean_dir: Option<PathBuf>,
 }

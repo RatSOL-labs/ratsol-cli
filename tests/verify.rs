@@ -1,7 +1,7 @@
 //! `ratsol verify` end to end.
 //!
 //! Most of these tests need solc 0.8.39 (solc-select's copy, or `RATSOL_SOLC`) and a ratsol-lean
-//! checkout built with `lake build ratsol-core` (`RATSOL_LEAN_DIR`, or `../ratsol-lean` next to
+//! checkout built with `ratsol setup --lean-dir` (`RATSOL_LEAN_DIR`, or `../ratsol-lean` next to
 //! this repository), and they read the examples of ratsol-examples (`RATSOL_EXAMPLES_DIR`, or
 //! `../ratsol-examples`). They are ignored by default; run them with
 //!
