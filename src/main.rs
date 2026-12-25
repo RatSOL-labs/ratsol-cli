@@ -10,6 +10,7 @@ mod lean;
 mod report;
 mod result;
 mod solc;
+mod spec_new;
 
 use result::{Status, VerifyResult};
 
@@ -34,6 +35,32 @@ enum Command {
     /// (1.5.0) for a counterexample and replays it. Exits with 0 if the result is PROVED and with 1
     /// otherwise.
     Verify(VerifyArgs),
+
+    /// Work with specifications.
+    #[command(subcommand)]
+    Spec(SpecCommand),
+}
+
+#[derive(Subcommand)]
+enum SpecCommand {
+    /// Write a skeleton specification for a contract to spec/<CONTRACT>.spec.
+    ///
+    /// Compiles the contract with the pinned solc ($RATSOL_SOLC, or solc-select's copy of 0.8.39)
+    /// and asks the Lean core ($RATSOL_LEAN_DIR) for a skeleton: a block for every function a call
+    /// reaches by selector, public getters included, each with a TODO comment in place of its
+    /// clauses. Never overwrites a file. Exits with 0 if the file was written and with 1 otherwise.
+    New(SpecNewArgs),
+}
+
+#[derive(clap::Args)]
+struct SpecNewArgs {
+    /// The contract to specify.
+    contract: String,
+
+    /// The source file that holds the contract. Defaults to the only <CONTRACT>.sol in src/ and
+    /// its subdirectories.
+    #[arg(long)]
+    source: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -233,10 +260,47 @@ fn verify(args: &VerifyArgs) -> ExitCode {
     }
 }
 
+/// Writes a skeleton specification for the contract and returns the file's path.
+fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
+    let path = spec_new::spec_path(&args.contract);
+    spec_new::check_free(&path)?;
+    let source = match &args.source {
+        Some(source) => source.clone(),
+        None => spec_new::find_source(Path::new(spec_new::SOURCE_DIR), &args.contract)?,
+    };
+    let solc_path = pinned_solc(None)?;
+    let lean_dir = lean::locate(None, std::env::var_os("RATSOL_LEAN_DIR").map(PathBuf::from))?;
+    let content = read_source(&source)?;
+    let work = tempfile::Builder::new()
+        .prefix("ratsol-spec-new-")
+        .tempdir()
+        .map_err(|e| format!("cannot create a working directory: {e}"))?;
+    let solc_output = compile(&solc_path, &source, &content, work.path())?;
+    let output = work.path().join("result.json");
+    let request = lean::spec_new_arguments(&solc_output, &args.contract, &output);
+    let text = spec_new::parse(&lean::run(&lean_dir, &request, &output)?)?;
+    spec_new::write_new(&path, &text)?;
+    Ok(path)
+}
+
+fn spec_new(args: &SpecNewArgs) -> ExitCode {
+    match run_spec_new(args) {
+        Ok(path) => {
+            println!("created  {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Verify(args) => verify(&args),
+        Command::Spec(SpecCommand::New(args)) => spec_new(&args),
     }
 }
 
@@ -249,7 +313,9 @@ mod tests {
         assert_eq!(source_name(Path::new("./src/Owner.sol")), "src/Owner.sol");
         assert_eq!(source_name(Path::new("/abs/Owner.sol")), "/abs/Owner.sol");
         let args = Cli::parse_from(["ratsol", "verify", "src/Owner.sol", "--spec", "s.spec"]);
-        let Command::Verify(args) = args.command;
+        let Command::Verify(args) = args.command else {
+            panic!("not verify")
+        };
         assert_eq!(contract_name(&args).as_deref(), Some("Owner"));
         let args = Cli::parse_from([
             "ratsol",
@@ -260,7 +326,19 @@ mod tests {
             "--contract",
             "Other",
         ]);
-        let Command::Verify(args) = args.command;
+        let Command::Verify(args) = args.command else {
+            panic!("not verify")
+        };
         assert_eq!(contract_name(&args).as_deref(), Some("Other"));
+    }
+
+    #[test]
+    fn reads_spec_new() {
+        let args = Cli::parse_from(["ratsol", "spec", "new", "C", "--source", "src/a.sol"]);
+        let Command::Spec(SpecCommand::New(args)) = args.command else {
+            panic!("not spec new")
+        };
+        assert_eq!(args.contract, "C");
+        assert_eq!(args.source.as_deref(), Some(Path::new("src/a.sol")));
     }
 }
