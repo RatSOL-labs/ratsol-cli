@@ -84,6 +84,8 @@ spec Owner {
 
 No clause is inferred from the code: what a function must do is for a person to say. The skeleton is a valid specification, but it claims that no function ever reverts, so a function that is not payable is not proved against it.
 
+A parameter whose name a specification cannot use (it has none, or it is a keyword, has a `$` or is a state variable's) is called `arg0`, `arg1`, ... by its position. Return values the specification language cannot describe yet, such as several values, are named in a comment. `receive` and `fallback` are not listed, since the language does not cover them yet.
+
 The contract's source file is the only `<Contract>.sol` in `src/` and its subdirectories; `--source <file>` gives another. Run the command from the project's root. It uses the `solc` and the ratsol-lean checkout of `$RATSOL_SOLC` and `$RATSOL_LEAN_DIR`, as `ratsol verify` does. It exits with 0 if it wrote the file and with 1 otherwise, and never overwrites a file.
 
 ## Results
