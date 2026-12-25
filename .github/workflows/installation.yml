@@ -1,0 +1,73 @@
+# Installs ratsol on a clean machine as its README says, and proves the Owner example with it.
+name: Installation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      # a pull request's own commit, not its merge with main, which no repository can be asked for
+      # by its URL
+      REPOSITORY: ${{ github.event.pull_request.head.repo.clone_url || format('https://github.com/{0}', github.repository) }}
+      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Install elan
+        run: |
+          curl --proto '=https' -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o elan-init.sh
+          sh elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Install the command
+        run: cargo install --locked --git "$REPOSITORY" --rev "$COMMIT" ratsol
+
+      - name: doctor reports what is missing
+        run: |
+          if ratsol doctor | tee doctor.txt; then exit 1; fi
+          grep -E '^lean core .* missing$' doctor.txt
+          grep -E '^solc .* missing$' doctor.txt
+          grep -E '^cvc5 .* missing$' doctor.txt
+
+      - name: Install what the command needs
+        run: ratsol setup
+
+      - name: doctor finds nothing wrong
+        run: ratsol doctor
+
+      - name: Running setup again changes nothing
+        run: |
+          ratsol setup | tee setup.txt
+          test "$(grep -c ': already installed at ' setup.txt)" = 3
+          test "$(wc -l < setup.txt)" -eq 3
+
+      - name: Prove the Owner example
+        run: |
+          git clone --depth 1 https://github.com/RatSOL-labs/ratsol-examples
+          cd ratsol-examples
+          ratsol verify src/Owner.sol --spec spec/Owner.spec
+
+      - name: setup restores a binary that is gone
+        run: |
+          rm ~/.ratsol/bin/cvc5
+          if ratsol doctor; then exit 1; fi
+          ratsol setup
+          ratsol doctor
