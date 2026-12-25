@@ -4,11 +4,16 @@ use std::path::Path;
 
 use crate::cvc5;
 use crate::install;
+use crate::lean_core;
 use crate::paths::{Home, find_program};
 use crate::solc;
 
 /// The programs `ratsol setup` runs, and where each comes from.
-const PROGRAMS: [(&str, &str); 1] = [("curl", "https://curl.se")];
+const PROGRAMS: [(&str, &str); 3] = [
+    ("elan", "https://github.com/leanprover/elan"),
+    ("git", "https://git-scm.com"),
+    ("curl", "https://curl.se"),
+];
 
 /// Installs into `home` what is missing or wrong there.
 pub fn run(home: &Home) -> Result<(), String> {
@@ -20,6 +25,12 @@ pub fn run(home: &Home) -> Result<(), String> {
             ));
         }
     }
+    let dir = home.lean_core();
+    let state = match lean_core::install(&dir)? {
+        true => "installed",
+        false => "already installed",
+    };
+    println!("lean core: {state} at {}", dir.display());
     binary("solc", &home.solc(), solc::check, solc::download)?;
     binary("cvc5", &home.cvc5(), cvc5::check, cvc5::download)
 }

@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 mod cvc5;
 mod install;
 mod lean;
+mod lean_core;
 mod paths;
 mod report;
 mod result;
@@ -40,8 +41,10 @@ enum Command {
 
     /// Install what `ratsol verify` needs.
     ///
-    /// Installs the official solc 0.8.39 and cvc5 1.5.0 binaries, checked by their SHA-256, into
-    /// $RATSOL_HOME (~/.ratsol by default). Running it again redoes only what is missing or wrong.
+    /// Installs into $RATSOL_HOME (~/.ratsol by default) the Lean core (ratsol-lean) at the commit
+    /// this version of the command is made for, built with elan and Lake, and the official solc
+    /// 0.8.39 and cvc5 1.5.0 binaries, checked by their SHA-256. Running it again redoes only what
+    /// is missing or wrong.
     Setup,
 }
 

@@ -27,6 +27,11 @@ impl Home {
         Home::locate(std::env::var_os("RATSOL_HOME"), std::env::var_os("HOME"))
     }
 
+    /// The installed ratsol-lean checkout for this version of the command.
+    pub fn lean_core(&self) -> PathBuf {
+        self.0.join("lean").join(env!("CARGO_PKG_VERSION"))
+    }
+
     /// The installed solc.
     pub fn solc(&self) -> PathBuf {
         self.0.join("solc").join(solc::VERSION).join("solc")
