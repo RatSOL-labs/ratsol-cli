@@ -45,7 +45,14 @@ enum Command {
     /// this version of the command is made for, built with elan and Lake, and the official solc
     /// 0.8.39 and cvc5 1.5.0 binaries, checked by their SHA-256. Running it again redoes only what
     /// is missing or wrong.
-    Setup,
+    Setup(SetupArgs),
+}
+
+#[derive(clap::Args)]
+struct SetupArgs {
+    /// Build ratsol-core in this checkout of ratsol-lean, instead of installing the Lean core.
+    #[arg(long)]
+    lean_dir: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -245,7 +252,9 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Verify(args) => verify(&args),
-        Command::Setup => exit(paths::Home::from_env().and_then(|home| setup::run(&home))),
+        Command::Setup(args) => exit(
+            paths::Home::from_env().and_then(|home| setup::run(&home, args.lean_dir.as_deref())),
+        ),
     }
 }
 
