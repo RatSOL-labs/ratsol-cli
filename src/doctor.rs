@@ -62,7 +62,7 @@ fn core_line(given: Option<PathBuf>, installed: PathBuf) -> Line {
     }
     if !lean_core::is_built(&dir) {
         let problem = if is_given {
-            "it is not built, or not up to date: run `lake build ratsol-core` in it"
+            "it is not built, or not up to date: run `ratsol setup --lean-dir` on it"
         } else {
             "it is not built, or not up to date: run `ratsol setup`"
         };
@@ -112,7 +112,7 @@ fn solc_line(given: Option<PathBuf>, installed: PathBuf, user_home: Option<&Path
     let found = solc::locate(None, given, Some(installed.clone()), user_home);
     match found {
         Err(e) => Line::bad(NAME, Some(installed), "missing", e),
-        Ok(path) => binary_line(NAME, path, solc::LONG_VERSION, solc::check),
+        Ok(path) => binary_line(NAME, path, &installed, solc::LONG_VERSION, solc::check),
     }
 }
 
@@ -126,14 +126,15 @@ fn cvc5_line(given: Option<PathBuf>, installed: PathBuf, path: Option<&std::ffi:
             );
             Line::bad(NAME, Some(installed), "missing", problem)
         }
-        Some((path, _)) => binary_line(NAME, path, cvc5::VERSION, cvc5::check),
+        Some((path, _)) => binary_line(NAME, path, &installed, cvc5::VERSION, cvc5::check),
     }
 }
 
-/// A pinned binary that is at `path` or should be.
+/// A pinned binary that is at `path` or should be. `ratsol setup` puts right the one at `installed`.
 fn binary_line(
     name: &'static str,
     path: PathBuf,
+    installed: &Path,
     version: &str,
     check: fn(&Path) -> Result<(), String>,
 ) -> Line {
@@ -141,7 +142,12 @@ fn binary_line(
         Ok(()) => Line::good(name, path, version, "sha256 ok"),
         Err(e) => {
             let state = if path.is_file() { "wrong" } else { "missing" };
-            Line::bad(name, Some(path), state, e)
+            let remedy = if path == installed {
+                "run `ratsol setup`"
+            } else {
+                "use the official binary, or the one `ratsol setup` installs"
+            };
+            Line::bad(name, Some(path), state, format!("{e}\n{remedy}"))
         }
     }
 }
@@ -277,6 +283,18 @@ mod tests {
             assert_eq!(line.state, "wrong", "{line:?}");
             assert!(line.problem.is_some(), "{line:?}");
         }
+    }
+
+    #[test]
+    fn says_how_to_put_a_binary_right() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let problem = |line: Line| line.problem.unwrap();
+        let installed = problem(cvc5_line(None, file.clone(), None));
+        assert!(installed.ends_with("\nrun `ratsol setup`"), "{installed}");
+        let named = problem(cvc5_line(Some(file), "/none".into(), None));
+        assert!(named.contains("use the official binary"), "{named}");
     }
 
     #[test]

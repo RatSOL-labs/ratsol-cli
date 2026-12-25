@@ -28,7 +28,7 @@ pub fn locate(
             )),
             None => Err(
                 "no Lean core found: run `ratsol setup`, or pass --lean-dir or set \
-                 RATSOL_LEAN_DIR to a checkout of ratsol-lean built with `lake build ratsol-core`"
+                 RATSOL_LEAN_DIR to a checkout of ratsol-lean built with `ratsol setup --lean-dir`"
                     .to_string(),
             ),
         };
