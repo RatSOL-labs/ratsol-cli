@@ -77,10 +77,11 @@ fn tail(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// Runs the core in `lean_dir` and returns the result it wrote, unchanged.
-pub fn run(lean_dir: &Path, request: &Request) -> Result<String, String> {
+/// Runs `lake` with `args` in `lean_dir` and returns the result the core wrote to `output`,
+/// unchanged.
+pub fn run(lean_dir: &Path, args: &[String], output: &Path) -> Result<String, String> {
     let out = Command::new("lake")
-        .args(arguments(request))
+        .args(args)
         .current_dir(lean_dir)
         .output()
         .map_err(|e| format!("cannot run lake (is elan installed?): {e}"))?;
@@ -96,12 +97,8 @@ pub fn run(lean_dir: &Path, request: &Request) -> Result<String, String> {
             tail(&printed, 30)
         ));
     }
-    std::fs::read_to_string(request.output).map_err(|e| {
-        format!(
-            "ratsol-core wrote no result at {}: {e}",
-            request.output.display()
-        )
-    })
+    std::fs::read_to_string(output)
+        .map_err(|e| format!("ratsol-core wrote no result at {}: {e}", output.display()))
 }
 
 #[cfg(test)]

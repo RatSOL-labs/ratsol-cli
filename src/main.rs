@@ -121,6 +121,33 @@ fn solver(args: &VerifyArgs) -> Result<Result<PathBuf, String>, String> {
         .map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
+/// The pinned solc: `flag` (`--solc`), else `RATSOL_SOLC`, else solc-select's copy.
+fn pinned_solc(flag: Option<&Path>) -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let path = solc::locate(
+        flag,
+        std::env::var_os("RATSOL_SOLC").map(PathBuf::from),
+        home.as_deref(),
+    )?;
+    solc::check(&path)?;
+    Ok(path)
+}
+
+/// Compiles `source`, whose text is `content`, with `solc_path` and writes solc's output into
+/// `work`. Returns the output's path.
+fn compile(solc_path: &Path, source: &Path, content: &str, work: &Path) -> Result<PathBuf, String> {
+    let input = solc::standard_json_input(&source_name(source), content);
+    let output = solc::compile(solc_path, &input)?;
+    let path = work.join("solc-output.json");
+    std::fs::write(&path, output).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// The text of the source file `path`.
+fn read_source(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
 /// What `run_verify` returns: the core's result, parsed and as written, and why no counterexample
 /// could be looked for, if none could.
 type CoreResult = (VerifyResult, String, Option<String>);
@@ -128,44 +155,32 @@ type CoreResult = (VerifyResult, String, Option<String>);
 /// Compiles the contract with the pinned solc, runs the Lean core on the output and returns its
 /// result, or why it could not.
 fn run_verify(args: &VerifyArgs, contract: &str, work: &Path) -> Result<CoreResult, String> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let solc_path = solc::locate(
-        args.solc.as_deref(),
-        std::env::var_os("RATSOL_SOLC").map(PathBuf::from),
-        home.as_deref(),
-    )?;
-    solc::check(&solc_path)?;
+    let solc_path = pinned_solc(args.solc.as_deref())?;
     let cvc5 = solver(args)?;
     let lean_dir = lean::locate(
         args.lean_dir.as_deref(),
         std::env::var_os("RATSOL_LEAN_DIR").map(PathBuf::from),
     )?;
-    let content = std::fs::read_to_string(&args.source)
-        .map_err(|e| format!("cannot read {}: {e}", args.source.display()))?;
+    let content = read_source(&args.source)?;
     let spec = std::fs::canonicalize(&args.spec)
         .map_err(|e| format!("cannot read {}: {e}", args.spec.display()))?;
 
-    let input = solc::standard_json_input(&source_name(&args.source), &content);
-    let output = solc::compile(&solc_path, &input)?;
-    let solc_output = work.join("solc-output.json");
-    std::fs::write(&solc_output, output)
-        .map_err(|e| format!("cannot write {}: {e}", solc_output.display()))?;
+    let solc_output = compile(&solc_path, &args.source, &content, work)?;
     let lean_work = work.join("lean");
     std::fs::create_dir(&lean_work)
         .map_err(|e| format!("cannot create {}: {e}", lean_work.display()))?;
 
-    let text = lean::run(
-        &lean_dir,
-        &lean::Request {
-            solc_output: &solc_output,
-            contract,
-            spec: &spec,
-            work_dir: &lean_work,
-            output: &work.join("result.json"),
-            max_heartbeats: args.max_heartbeats,
-            cvc5: cvc5.as_deref().ok(),
-        },
-    )?;
+    let output = work.join("result.json");
+    let request = lean::Request {
+        solc_output: &solc_output,
+        contract,
+        spec: &spec,
+        work_dir: &lean_work,
+        output: &output,
+        max_heartbeats: args.max_heartbeats,
+        cvc5: cvc5.as_deref().ok(),
+    };
+    let text = lean::run(&lean_dir, &lean::arguments(&request), &output)?;
     let result = VerifyResult::parse(&text)?;
     Ok((result, text, cvc5.err()))
 }
