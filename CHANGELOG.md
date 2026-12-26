@@ -1,0 +1,80 @@
+# Changelog
+
+What each release of `ratsol` has. A release includes one exact commit of the Lean core, [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean), which `ratsol setup` installs, so these notes cover both.
+
+Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a beta:
+
+- a patch release, such as 0.1.1, only fixes: what worked before works the same way;
+- a minor release, such as 0.2.0, adds features, and may need changes to specifications, commands or programs that read the JSON output. Its notes say which.
+
+## 0.1.0
+
+The first public beta. `ratsol verify` takes a Solidity contract and a specification of what each of its functions must do, and either proves in Lean that the contract meets it, for every caller, argument, value and storage, or looks for a call that breaks it.
+
+### What it does
+
+- **`ratsol verify`** verifies one contract, or every contract of a Foundry project that has a specification, with the project's compiler settings. The result is `PROVED`, `DISPROVED` with a counterexample, `UNKNOWN`, `UNSUPPORTED` or `ERROR`; the [README](README.md#results) says what each one means. `--json` prints it for other programs.
+- **`ratsol spec new`** writes the skeleton of a specification for a contract.
+- **`ratsol setup`** and **`ratsol doctor`** install and check the Lean core, `solc` and `cvc5`.
+
+It runs on macOS (Apple silicon and Intel) and Linux x86-64.
+
+### Supported Solidity
+
+- State variables of type `uintN`, `intN`, `bytesN`, `address` and `bool`, packed ones too, mappings, nested ones too, and `constant`.
+- Functions with parameters of these value types, public getters, overloading, modifiers, internal functions, free functions, and libraries with `internal` functions.
+- `if`/`else`, `c ? a : b`, early `return`, `require`, `assert`, `revert` and custom errors.
+- Checked and `unchecked` arithmetic, bit operations, and conversions between the types.
+- Events.
+- Structs and arrays in memory, `abi.encode`, `abi.decode` and `keccak256`.
+- Inline assembly, as long as it uses nothing from the list of what is not supported.
+- Constructors. They are verified only if the specification has an invariant.
+
+### Specifications
+
+For each function, when a call reverts (`reverts_if`) and what holds after one that does not (`ensures`), with integer arithmetic that does not wrap, `old`, `result` and `forall`. For the contract, invariants that the deployment establishes and every call keeps, sums over a mapping, and ghost variables. The language is described in the [README of ratsol-lean](https://github.com/RatSOL-labs/ratsol-lean#specifications).
+
+### Limits
+
+These are `UNSUPPORTED`. The reason names the construct, with its file and line.
+
+- Inheritance, interfaces that a contract implements, and state variables or parameters of a contract type. So contracts built on OpenZeppelin's base contracts are not supported yet.
+- Calls to other contracts, sending ether, `delegatecall`, creating contracts and `selfdestruct`.
+- Loops and recursion.
+- State variables and parameters that are structs, arrays, `string`, `bytes`, enums or user-defined types.
+- `immutable` and `transient` variables.
+- `block`, `tx`, `gasleft()`, balances, `address(this)`, the code of other accounts and `msg.data`.
+- `receive` and `fallback`.
+- `sha256` and `ecrecover`.
+
+A specification cannot say:
+
+- which events a call emits, or what data a revert has;
+- what a function returns if it returns several values, a `string` or an array;
+- what a mapping holds, unless it goes from `address` to `uint256`, or from `address` to such a mapping;
+- a constant's name: write its value.
+
+Other limits:
+
+- The compiler must be `solc` 0.8.39, via IR, for the EVM version `cancun`.
+- A correct contract can be `UNKNOWN`, for example one that returns an array, or one that raises a large number to a power.
+- No counterexample is looked for in a constructor, so one that breaks the invariant is `UNKNOWN`, not `DISPROVED`.
+- Some proofs do not finish, such as those for an invariant `b == a * 2` over two variables packed in one slot. Interrupt the command if this happens.
+- Proofs take time and memory. The Owner example takes less than a minute; ERC20 took about 6 minutes and 4.6 GB on a laptop.
+
+### What a proof relies on
+
+A `PROVED` is a theorem about the Yul code that `solc` produces. That `solc` turns this Yul into the right bytecode is trusted, not proved, and gas is not modelled. Every report lists what its result relies on, and [`TRUSTED-BASE.md`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/docs/TRUSTED-BASE.md) explains it.
+
+A proof is only as good as its specification: it says nothing about what the specification leaves out. `ratsol` does not replace an audit.
+
+### What may change before 1.0
+
+- **The specification language:** clauses will be added, and the meaning of existing ones may be corrected.
+- **The commands**, their options, and the keys of `ratsol.toml`.
+- **The JSON output.** It has a schema with a version number.
+- **Verdicts.** A contract that is `UNSUPPORTED` or `UNKNOWN` today may be proved by a later release.
+
+### Reporting a problem
+
+Open an [issue](https://github.com/RatSOL-labs/ratsol-cli/issues/new/choose). A wrong result comes before everything else: a `PROVED` for a contract that breaks its specification, or a `DISPROVED` for one that meets it.
