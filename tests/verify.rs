@@ -780,6 +780,60 @@ fn a_nested_mapping_mutant_is_disproved() {
     assert_eq!(cx["witnesses"], serde_json::json!([]), "{cx:#}");
 }
 
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn a_contract_with_constants_is_proved() {
+    let spec = fixture("Limits.spec");
+    let (code, r) = verify_json(
+        &fixture(""),
+        &["Limits.sol", "--spec", spec.to_str().unwrap()],
+    );
+    assert_eq!(r["status"], "PROVED", "{r:#}");
+    assert_eq!(code, 0);
+    // the getter of the public constant is a function of its own; the private one has none
+    let functions = r["functions"].as_array().unwrap();
+    let signatures: Vec<_> = functions.iter().map(|f| &f["signature"]).collect();
+    assert_eq!(signatures, ["set(uint256)", "MAX()"], "{r:#}");
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39, a built ratsol-lean and cvc5 1.5.0"]
+fn a_wrong_value_of_a_constant_is_disproved() {
+    // a wrong bound for the private constant, and a wrong value for the public one
+    let mut text = std::fs::read_to_string(fixture("Limits.spec")).unwrap();
+    for (right, wrong) in [("x < 10;", "x < 11;"), ("result == 100;", "result == 101;")] {
+        assert!(text.contains(right), "{text}");
+        text = text.replace(right, wrong);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("Limits.spec");
+    std::fs::write(&spec, text).unwrap();
+    let (code, r) = verify_json(
+        &fixture(""),
+        &[
+            "Limits.sol",
+            "--spec",
+            spec.to_str().unwrap(),
+            "--cvc5",
+            &cvc5(),
+        ],
+    );
+    assert_eq!(r["status"], "DISPROVED", "{r:#}");
+    assert_eq!(code, 1);
+    let set = &r["functions"][0]["counterexample"];
+    assert_eq!(
+        set["violation"], "reverts_if holds, but the call did not revert",
+        "{r:#}"
+    );
+    // the only argument that the wrong bound refuses and the contract accepts
+    assert_eq!(set["args"][0]["value"], "10", "{r:#}");
+    assert_eq!(
+        r["functions"][1]["counterexample"]["violation"],
+        "reverts_if does not hold and the call returned, but ensures does not hold",
+        "{r:#}"
+    );
+}
+
 /// The decimal number `d` in lowercase hexadecimal, without leading zeros.
 fn hex_of_decimal(d: &str) -> String {
     let mut digits: Vec<u32> = d.bytes().map(|b| u32::from(b - b'0')).collect();
