@@ -13,8 +13,9 @@
 //! `RATSOL_CVC5`. Every other test runs without cvc5, whatever `RATSOL_CVC5` and `PATH` hold. No
 //! test uses what `ratsol setup` installed.
 //!
-//! Each proof takes several seconds and up to 3.2 GB of memory, so they run one at a time. Every
-//! JSON result is checked against the schema in the ratsol-lean checkout.
+//! A proof takes from several seconds to about 7 minutes, and up to 4.5 GB of memory, both for
+//! ERC20, so they run one at a time. Every JSON result is checked against the schema in the
+//! ratsol-lean checkout.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -564,6 +565,18 @@ fn every_mutant_is_disproved() {
             // a loss that does not fit in an int256
             "reverts_if holds, but the call did not revert",
         ),
+        (
+            "ERC20KeepsAllowance",
+            "ERC20",
+            "transferFrom(address,address,uint256)",
+            "reverts_if does not hold and the call returned, but ensures does not hold",
+        ),
+        (
+            "ERC20UncheckedAllowance",
+            "ERC20",
+            "transferFrom(address,address,uint256)",
+            "reverts_if holds, but the call did not revert",
+        ),
     ];
     let dir = tempfile::tempdir().unwrap();
     let cvc5 = cvc5();
@@ -627,6 +640,28 @@ fn every_example_with_an_invariant_is_proved() {
             "{contract}"
         );
     }
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn erc20_is_proved() {
+    // with the default heartbeat limit
+    let (code, r) = verify_json(
+        &examples_dir(),
+        &["src/ERC20.sol", "--spec", "spec/ERC20.spec"],
+    );
+    assert_eq!(r["status"], "PROVED", "{r:#}");
+    assert_eq!(code, 0);
+    assert_eq!(r["reason"], Value::Null);
+    let functions = r["functions"].as_array().unwrap();
+    assert_eq!(functions.len(), 6, "{r:#}");
+    assert!(functions.iter().all(|f| f["status"] == "proved"), "{r:#}");
+    assert_eq!(
+        r["theorem"]["axioms"],
+        serde_json::json!(["propext", "Classical.choice", "Quot.sound"])
+    );
+    // no invariant, so there is nothing to prove about the deployment
+    assert_eq!(r["deployment"], Value::Null, "{r:#}");
 }
 
 /// Interval.spec for `contract`, one of the contracts in Interval.sol, and the result of
