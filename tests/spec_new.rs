@@ -102,7 +102,7 @@ fn an_existing_specification_is_kept() {
 #[test]
 fn a_missing_source_is_an_error() {
     let err = refused(project().path(), &["Owner"]);
-    assert!(err.starts_with("error: no Owner.sol in src"), "{err}");
+    assert!(err.starts_with("error: no contract Owner in src"), "{err}");
 }
 
 #[test]

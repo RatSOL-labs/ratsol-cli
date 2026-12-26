@@ -1,6 +1,6 @@
 //! `ratsol`: the command-line interface of Ratsol.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -22,7 +22,8 @@ mod spec_new;
 mod verify;
 
 use paths::{Home, variable};
-use verify::{VerifyArgs, compile, pinned_solc, read_source, source_dir, verify};
+use project::Project;
+use verify::{VerifyArgs, compile, pinned_solc, project_in, project_of, verify, working_dir};
 
 #[derive(Parser)]
 #[command(
@@ -39,8 +40,8 @@ struct Cli {
 enum Command {
     /// Verify a contract against its specification.
     ///
-    /// Compiles the contract once with the pinned solc (0.8.39, via IR, optimizer on with 200 runs,
-    /// EVM version cancun), then asks the Lean core (ratsol-lean) to prove that the contract's Yul
+    /// Compiles the contract once with the pinned solc (0.8.39, via IR, EVM version cancun) and the
+    /// optimizer and remappings of the project's foundry.toml, then asks the Lean core (ratsol-lean) to prove that the contract's Yul
     /// meets the specification. If the proof leaves goals open, the core asks the pinned cvc5
     /// (1.5.0) for a counterexample and replays it. Exits with 0 if the result is PROVED and with 1
     /// otherwise.
@@ -75,7 +76,7 @@ struct SetupArgs {
 
 #[derive(Subcommand)]
 enum SpecCommand {
-    /// Write a skeleton specification for a contract to spec/<CONTRACT>.spec.
+    /// Write a skeleton specification for a contract to spec/<CONTRACT>.spec in the project.
     ///
     /// Compiles the contract with the pinned solc and asks the Lean core, both found as `ratsol
     /// verify` finds them, for a skeleton: a block for every function a call reaches by selector,
@@ -89,8 +90,8 @@ struct SpecNewArgs {
     /// The contract to specify.
     contract: String,
 
-    /// The source file that holds the contract. Defaults to the only <CONTRACT>.sol in src/ and
-    /// its subdirectories.
+    /// The source file that holds the contract. Defaults to the only file in the project's source
+    /// directory that declares it.
     #[arg(long)]
     source: Option<PathBuf>,
 }
@@ -106,13 +107,31 @@ fn exit(done: Result<(), String>) -> ExitCode {
     }
 }
 
-/// Writes a skeleton specification for the contract and returns the file's path.
+/// Writes a skeleton specification for the contract and returns the file's path, from the project's
+/// root if that is the working directory.
 fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
-    let path = spec_new::spec_path(&args.contract);
+    let dir = working_dir()?;
+    let (project, given) = match &args.source {
+        Some(source) => project_of(source).map(|(project, name)| (project, Some(name)))?,
+        None => (
+            project_in(&dir)?.unwrap_or_else(|| Project::none(&dir)),
+            None,
+        ),
+    };
+    let from_root = project.spec_of(&args.contract, given.as_deref());
+    let path = if project.root == dir {
+        from_root
+    } else {
+        project.root.join(from_root)
+    };
     spec_new::check_free(&path)?;
-    let source = match &args.source {
-        Some(source) => source.clone(),
-        None => spec_new::find_source(Path::new(spec_new::SOURCE_DIR), &args.contract)?,
+    let source = match given {
+        Some(source) => source,
+        None => project.source_of(
+            &args.contract,
+            &project.declared()?,
+            "pass the one to use with --source",
+        )?,
     };
     let home = Home::from_env().ok();
     let solc_path = pinned_solc(None, home.as_ref())?;
@@ -121,14 +140,13 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
         variable("RATSOL_LEAN_DIR"),
         home.as_ref().map(Home::lean_core),
     )?;
-    let content = read_source(&source)?;
     let work = tempfile::Builder::new()
         .prefix("ratsol-spec-new-")
         .tempdir()
         .map_err(|e| format!("cannot create a working directory: {e}"))?;
-    let solc_output = compile(&solc_path, &source, &content, work.path())?;
+    let solc_output = compile(&solc_path, &project, &source, work.path())?;
     let output = work.path().join("result.json");
-    let request = lean::spec_new_arguments(&solc_output, &source_dir()?, &args.contract, &output);
+    let request = lean::spec_new_arguments(&solc_output, &project.root, &args.contract, &output);
     let text = spec_new::parse(&lean::run(&lean_dir, &request, &output)?)?;
     spec_new::write_new(&path, &text)?;
     Ok(path)
@@ -161,6 +179,8 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]

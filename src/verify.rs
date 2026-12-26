@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::paths::{Home, variable};
+use crate::paths::{Home, find_program, variable};
+use crate::project::{self, Project};
 use crate::result::{Status, VerifyResult};
 use crate::{cvc5, lean, report, solc};
 
@@ -12,9 +13,9 @@ pub struct VerifyArgs {
     /// The Solidity source file.
     source: PathBuf,
 
-    /// The specification file (.spec).
+    /// The specification file (.spec). Defaults to spec/<CONTRACT>.spec in the project.
     #[arg(long)]
-    spec: PathBuf,
+    spec: Option<PathBuf>,
 
     /// The contract to verify. Defaults to the source file's name without its extension.
     #[arg(long)]
@@ -44,23 +45,29 @@ pub struct VerifyArgs {
     #[arg(long)]
     keep_work_dir: bool,
 
-    /// The heartbeat limit for the proof (Lean's maxHeartbeats); 0 means no limit.
-    #[arg(long, default_value_t = 10_000_000)]
-    max_heartbeats: u64,
+    /// The heartbeat limit for the proof (Lean's maxHeartbeats); 0 means no limit. Defaults to
+    /// verify.max_heartbeats in ratsol.toml, then to 10000000.
+    #[arg(long)]
+    max_heartbeats: Option<u64>,
 }
 
-/// The source unit's name for solc and the report: the path as given, without a leading `./`.
+/// The heartbeat limit if neither the command line nor the project gives one.
+const DEFAULT_MAX_HEARTBEATS: u64 = 10_000_000;
+
+/// The name of a source file that is in no project: the path as given, without a leading `./`.
 fn source_name(path: &Path) -> String {
     let name = path.display().to_string();
     name.strip_prefix("./").map(str::to_string).unwrap_or(name)
 }
 
 /// The contract to verify: `--contract`, else the source file's name without its extension.
-fn contract_name(args: &VerifyArgs) -> Option<String> {
-    args.contract.clone().or_else(|| {
-        args.source
+fn contract_name(args: &VerifyArgs, source: &Path) -> String {
+    args.contract.clone().unwrap_or_else(|| {
+        source
             .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
     })
 }
 
@@ -109,52 +116,118 @@ pub fn pinned_solc(flag: Option<&Path>, home: Option<&Home>) -> Result<PathBuf, 
     Ok(path)
 }
 
-/// Compiles `source`, whose text is `content`, with `solc_path` and writes solc's output into
-/// `work`. Returns the output's path.
+/// What a verification runs, found and checked.
+struct Tools {
+    solc: PathBuf,
+    /// The cvc5 to look for counterexamples with, or why there is none.
+    cvc5: Result<PathBuf, String>,
+    lean_dir: PathBuf,
+}
+
+impl Tools {
+    fn find(args: &VerifyArgs) -> Result<Tools, String> {
+        let home = Home::from_env().ok();
+        Ok(Tools {
+            solc: pinned_solc(args.solc.as_deref(), home.as_ref())?,
+            cvc5: solver(args, home.as_ref())?,
+            lean_dir: lean::locate(
+                args.lean_dir.as_deref(),
+                variable("RATSOL_LEAN_DIR"),
+                home.as_ref().map(Home::lean_core),
+            )?,
+        })
+    }
+}
+
+/// The project that `dir` is in, if it is in one, with the Foundry profile and the forge that the
+/// environment gives.
+pub fn project_in(dir: &Path) -> Result<Option<Project>, String> {
+    let Some(root) = project::find_root(dir) else {
+        return Ok(None);
+    };
+    let profile = std::env::var("FOUNDRY_PROFILE")
+        .ok()
+        .filter(|p| !p.is_empty());
+    let forge = find_program("forge", std::env::var_os("PATH").as_deref());
+    Project::read(&root, profile.as_deref(), forge.as_deref()).map(Some)
+}
+
+/// The project that holds the source file `path`, given from the working directory, and the file's
+/// name in it. A file that is not in the project of the working directory, or that has none, is
+/// named by its path as given, and compiled with the default settings.
+pub fn project_of(path: &Path) -> Result<(Project, PathBuf), String> {
+    let dir = working_dir()?;
+    if let Some(project) = project_in(&dir)?
+        && let Some(name) = project.source_name(&dir, path)
+    {
+        return Ok((project, name));
+    }
+    Ok((Project::none(&dir), source_name(path).into()))
+}
+
+/// Compiles `source`, named from the root of `project`, with `solc_path` and the project's settings,
+/// and writes solc's output into `work`. Returns the output's path.
 pub fn compile(
     solc_path: &Path,
+    project: &Project,
     source: &Path,
-    content: &str,
     work: &Path,
 ) -> Result<PathBuf, String> {
-    let settings = solc::Settings::default();
-    let input = solc::standard_json_input(&source_name(source), content, &settings);
-    let output = solc::compile(solc_path, &input, &source_dir()?, &settings.allowed)?;
+    let settings = project.settings.as_ref().map_err(String::clone)?;
+    let content = std::fs::read_to_string(project.root.join(source))
+        .map_err(|e| format!("cannot read {}: {e}", source.display()))?;
+    let input = solc::standard_json_input(&source.display().to_string(), &content, settings);
+    let output = solc::compile(solc_path, &input, &project.root, &settings.allowed)?;
     let path = work.join("solc-output.json");
     std::fs::write(&path, output).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(path)
 }
 
-/// The directory solc runs in, from which the names of the sources in its output are paths.
-pub fn source_dir() -> Result<PathBuf, String> {
+/// The working directory.
+pub fn working_dir() -> Result<PathBuf, String> {
     std::env::current_dir().map_err(|e| format!("cannot find the working directory: {e}"))
 }
 
-/// The text of the source file `path`.
-pub fn read_source(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+/// A contract to verify.
+struct Job<'a> {
+    project: &'a Project,
+    contract: &'a str,
+    /// The source file, from the project's root.
+    source: &'a Path,
+    /// The specification, absolute or from the working directory.
+    spec: &'a Path,
 }
 
-/// What `run_verify` returns: the core's result, parsed and as written, and why no counterexample
-/// could be looked for, if none could.
-type CoreResult = (VerifyResult, String, Option<String>);
+/// A verification's result.
+struct Outcome {
+    result: VerifyResult,
+    /// The result as the core wrote it, unless it is one of the CLI's own.
+    raw: Option<String>,
+}
 
-/// Compiles the contract with the pinned solc, runs the Lean core on the output and returns its
-/// result, or why it could not.
-fn run_verify(args: &VerifyArgs, contract: &str, work: &Path) -> Result<CoreResult, String> {
-    let home = Home::from_env().ok();
-    let solc_path = pinned_solc(args.solc.as_deref(), home.as_ref())?;
-    let cvc5 = solver(args, home.as_ref())?;
-    let lean_dir = lean::locate(
-        args.lean_dir.as_deref(),
-        variable("RATSOL_LEAN_DIR"),
-        home.as_ref().map(Home::lean_core),
-    )?;
-    let content = read_source(&args.source)?;
-    let spec = std::fs::canonicalize(&args.spec)
-        .map_err(|e| format!("cannot read {}: {e}", args.spec.display()))?;
+impl Outcome {
+    /// An ERROR result of the CLI's own.
+    fn error(reason: String) -> Outcome {
+        Outcome {
+            result: VerifyResult::error(reason),
+            raw: None,
+        }
+    }
 
-    let solc_output = compile(&solc_path, &args.source, &content, work)?;
+    /// The JSON of the result.
+    fn json(self) -> String {
+        self.raw.unwrap_or_else(|| {
+            serde_json::to_string_pretty(&self.result).expect("a result serializes") + "\n"
+        })
+    }
+}
+
+/// Compiles the contract with the pinned solc, runs the Lean core on the output in the directory
+/// `work` and returns its result, or why it could not.
+fn run_in(args: &VerifyArgs, tools: &Tools, job: &Job, work: &Path) -> Result<Outcome, String> {
+    let spec = std::fs::canonicalize(job.spec)
+        .map_err(|e| format!("cannot read {}: {e}", job.spec.display()))?;
+    let solc_output = compile(&tools.solc, job.project, job.source, work)?;
     let lean_work = work.join("lean");
     std::fs::create_dir(&lean_work)
         .map_err(|e| format!("cannot create {}: {e}", lean_work.display()))?;
@@ -162,66 +235,112 @@ fn run_verify(args: &VerifyArgs, contract: &str, work: &Path) -> Result<CoreResu
     let output = work.join("result.json");
     let request = lean::Request {
         solc_output: &solc_output,
-        source_dir: &source_dir()?,
-        contract,
+        source_dir: &job.project.root,
+        contract: job.contract,
         spec: &spec,
         work_dir: &lean_work,
         output: &output,
-        max_heartbeats: args.max_heartbeats,
-        cvc5: cvc5.as_deref().ok(),
+        max_heartbeats: args
+            .max_heartbeats
+            .or(job.project.max_heartbeats)
+            .unwrap_or(DEFAULT_MAX_HEARTBEATS),
+        cvc5: tools.cvc5.as_deref().ok(),
     };
-    let text = lean::run(&lean_dir, &lean::arguments(&request), &output)?;
-    let result = VerifyResult::parse(&text)?;
-    Ok((result, text, cvc5.err()))
+    let text = lean::run(&tools.lean_dir, &lean::arguments(&request), &output)?;
+    Ok(Outcome {
+        result: VerifyResult::parse(&text)?,
+        raw: Some(text),
+    })
 }
 
-pub fn verify(args: &VerifyArgs) -> ExitCode {
-    let contract = contract_name(args).unwrap_or_default();
-    let work = tempfile::Builder::new().prefix("ratsol-verify-").tempdir();
-    let (result, raw, no_search) = match &work {
-        Err(e) => (
-            VerifyResult::error(format!("cannot create a working directory: {e}")),
-            None,
-            None,
-        ),
-        Ok(work) => match run_verify(args, &contract, work.path()) {
-            Ok((result, raw, no_search)) => (result, Some(raw), no_search),
-            Err(reason) => (VerifyResult::error(reason), None, None),
-        },
+/// Verifies `job` and returns the result. Prints on stderr what the result does not say: why no
+/// counterexample was looked for, why an import may be missing, and the working directory if it is
+/// kept.
+fn run(args: &VerifyArgs, tools: &Result<Tools, String>, job: &Job) -> Outcome {
+    let tools = match tools {
+        Ok(tools) => tools,
+        Err(e) => return Outcome::error(e.clone()),
     };
+    let work = match tempfile::Builder::new().prefix("ratsol-verify-").tempdir() {
+        Ok(work) => work,
+        Err(e) => return Outcome::error(format!("cannot create a working directory: {e}")),
+    };
+    let outcome = run_in(args, tools, job, work.path()).unwrap_or_else(Outcome::error);
+    let result = &outcome.result;
     if result.status == Status::Unknown
         && result.has_open_goals()
-        && let Some(why) = no_search
+        && let Err(why) = &tools.cvc5
     {
         eprintln!("no counterexample was looked for: {why}");
     }
-    if args.keep_work_dir
-        && let Ok(work) = work
-    {
+    if job.project.without_forge && result.has_missing_import() {
+        eprintln!(
+            "forge is not on PATH, so only the remappings in foundry.toml and remappings.txt were \
+             used, not those Foundry infers from the libraries"
+        );
+    }
+    if args.keep_work_dir {
         eprintln!("working directory: {}", work.keep().display());
     }
+    outcome
+}
 
+/// Verifies the contract in the source file `source`.
+fn verify_source(args: &VerifyArgs, source: &Path) -> ExitCode {
+    let contract = contract_name(args, source);
+    let (name, spec, outcome) = match project_of(source) {
+        Err(e) => {
+            let spec = args.spec.clone().unwrap_or_default();
+            (source_name(source).into(), spec, Outcome::error(e))
+        }
+        Ok((project, name)) => {
+            let by_convention = project.spec_of(&contract, Some(&name));
+            let path = match &args.spec {
+                Some(spec) => spec.clone(),
+                None => project.root.join(&by_convention),
+            };
+            let outcome = if args.spec.is_none() && !path.is_file() {
+                Outcome::error(format!(
+                    "{contract} has no specification at {}: write one, or pass --spec",
+                    by_convention.display()
+                ))
+            } else {
+                let job = Job {
+                    project: &project,
+                    contract: &contract,
+                    source: &name,
+                    spec: &path,
+                };
+                run(args, &Tools::find(args), &job)
+            };
+            (name, args.spec.clone().unwrap_or(by_convention), outcome)
+        }
+    };
+    let proved = outcome.result.status == Status::Proved;
     if args.json {
-        // the core's result as it wrote it; a result of the CLI's own otherwise
-        let text = raw.unwrap_or_else(|| {
-            serde_json::to_string_pretty(&result).expect("a result serializes") + "\n"
-        });
-        print!("{text}");
+        print!("{}", outcome.json());
     } else {
-        let source = source_name(&args.source);
-        let spec = args.spec.display().to_string();
         let subject = report::Subject {
             contract: &contract,
-            source: &source,
-            spec: &spec,
+            source: &name.display().to_string(),
+            spec: &spec.display().to_string(),
         };
-        print!("{}", report::render(&subject, &result));
+        print!("{}", report::render(&subject, &outcome.result));
     }
-    if result.status == Status::Proved {
+    exit_code(proved)
+}
+
+/// 0 if everything is `proved`, else 1.
+fn exit_code(proved: bool) -> ExitCode {
+    if proved {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
+}
+
+pub fn verify(args: &VerifyArgs) -> ExitCode {
+    verify_source(args, &args.source)
 }
 
 #[cfg(test)]
@@ -246,8 +365,8 @@ mod tests {
         assert_eq!(source_name(Path::new("./src/Owner.sol")), "src/Owner.sol");
         assert_eq!(source_name(Path::new("/abs/Owner.sol")), "/abs/Owner.sol");
         let args = parse(&["src/Owner.sol", "--spec", "s.spec"]);
-        assert_eq!(contract_name(&args).as_deref(), Some("Owner"));
+        assert_eq!(contract_name(&args, &args.source), "Owner");
         let args = parse(&["src/Owner.sol", "--spec", "s.spec", "--contract", "Other"]);
-        assert_eq!(contract_name(&args).as_deref(), Some("Other"));
+        assert_eq!(contract_name(&args, &args.source), "Other");
     }
 }

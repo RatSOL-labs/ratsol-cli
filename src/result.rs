@@ -220,6 +220,12 @@ impl VerifyResult {
         self.functions.iter().any(|f| !f.open.is_empty())
     }
 
+    /// Whether solc did not find a file that the contract imports.
+    pub fn has_missing_import(&self) -> bool {
+        self.status == Status::Error
+            && (self.reason.as_deref()).is_some_and(|r| r.contains("not found: File not found"))
+    }
+
     /// Reads the core's result.
     pub fn parse(text: &str) -> Result<Self, String> {
         let result: VerifyResult = serde_json::from_str(text)
