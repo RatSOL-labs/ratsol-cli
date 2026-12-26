@@ -4,7 +4,7 @@ The command-line interface of Ratsol, written in Rust.
 
 Ratsol aims to give Solidity smart contracts, including contracts written by AI, a machine-checked proof that they meet their specification. The proofs are built and checked by the Lean core in [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean). This repository is the thin layer around it.
 
-> **Status:** early. `ratsol verify` proves a contract against its specification for the subset of Solidity and the specification language that ratsol-lean supports today. The Owner, Vault and Tally examples in [`ratsol-examples`](https://github.com/RatSOL-labs/ratsol-examples) are each `PROVED` from one command, and each of the six mutants there that has a specification is `DISPROVED`, with a counterexample. Token and Range are `UNKNOWN`: every function is proved, but their specifications have an invariant, and that the deployment establishes it is not proved automatically yet for what their constructors store (ratsol-lean proves it for these two by hand).
+> **Status:** early. `ratsol verify` proves a contract against its specification for the subset of Solidity and the specification language that ratsol-lean supports today. The seven examples in [`ratsol-examples`](https://github.com/RatSOL-labs/ratsol-examples) that have a specification, Owner, Vault, Tally, Token, Range, Listing and Position, are each `PROVED` from one command, and each of their nine mutants is `DISPROVED`, with a counterexample. The specifications of Vault, Tally, Token and Range have an invariant; for these the proof covers the deployment too.
 
 ## Requirements
 
@@ -68,6 +68,15 @@ This result relies on, without proof:
   - …
 ```
 
+If the specification has an invariant, the report also has a section on the deployment, which must establish it:
+
+```text
+Deployment
+  proved    establishes the invariant
+```
+
+The theorem about the deployment is listed after the one about the functions.
+
 | Option | Meaning |
 |---|---|
 | `--spec <file>` | The specification (required) |
@@ -119,15 +128,15 @@ The contract's source file is the only `<Contract>.sol` in `src/` and its subdir
 
 | Status | Meaning |
 |---|---|
-| `PROVED` | The Lean kernel accepted the theorem that the contract's Yul meets the specification, with the standard axioms only, and accepted it again when `leanchecker` replayed the proof without the SMT solver's library, whose proofs the core rebuilds in Lean |
+| `PROVED` | The Lean kernel accepted the theorem that the contract's Yul meets the specification, with the standard axioms only, and accepted it again when `leanchecker` replayed the proof without the SMT solver's library, whose proofs the core rebuilds in Lean. If the specification has an invariant, the same holds of the theorem that the deployment establishes it |
 | `DISPROVED` | The theorem was not proved, and a function has a counterexample: a call that `cvc5` proposed and the Lean core replayed on the semantics and found to break the function's specification. The report shows the call, the ghost variables' values and the storage before it, and any other value a `forall` was tried on, under the function |
-| `UNKNOWN` | The theorem was neither proved nor disproved, which says nothing either way. The report lists the goals left open for each function, and its reason says why the SMT solver did not close them. A specification with an invariant is also `UNKNOWN` when every function is proved but not that the deployment establishes the invariant; the report gives that reason |
+| `UNKNOWN` | The theorem was neither proved nor disproved, which says nothing either way. The report lists the goals left open for each function, and its reason says why the SMT solver did not close them. A specification with an invariant is also `UNKNOWN` when every function is proved but not that the deployment establishes the invariant; the report gives that reason. So a constructor that breaks the invariant is `UNKNOWN`, not `DISPROVED`, since no counterexample is looked for there, and so is one with a parameter that is not of a value type, such as a `string` |
 | `UNSUPPORTED` | The contract or its Yul is outside the supported subset, or uses what the core does not model: block and transaction data, balances, other accounts' code, the contract's own address, calls to other contracts, creating contracts and `selfdestruct`. The reason names what it uses |
 | `ERROR` | The input cannot be verified as given (a compile error, a specification that does not check, another compiler, …) |
 
 The report lists what the result relies on without proof (the trusted computing base and the assumptions of the model) only for a `PROVED` or a `DISPROVED` result, since nothing else is claimed. The JSON result always has the list. The solver is not on it: a counterexample is replayed before it is reported.
 
-`cvc5` must be the official 1.5.0 binary, checked by its SHA-256 and its `--version`, so that a result can be reproduced. One given with `--cvc5` or `$RATSOL_CVC5`, or installed by `ratsol setup`, that is not is an error; one on `PATH` that is not is left out. When no `cvc5` is used and the result is `UNKNOWN`, `ratsol verify` says why on stderr.
+`cvc5` must be the official 1.5.0 binary, checked by its SHA-256 and its `--version`, so that a result can be reproduced. One given with `--cvc5` or `$RATSOL_CVC5`, or installed by `ratsol setup`, that is not is an error; one on `PATH` that is not is left out. When no `cvc5` is used and a function of an `UNKNOWN` result has open goals, `ratsol verify` says why on stderr.
 
 With `--json`, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v1.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v1.schema.json) in ratsol-lean. Its README describes every field. If the CLI gets no result from the core (no `solc`, a `solc` or a `cvc5` that is not the pinned binary, no usable Lean core, or `ratsol-core` itself failed), it writes an `ERROR` result of its own in the same form. That result has the reason and nothing else: `trusted` is empty, because the list comes from the core.
 
