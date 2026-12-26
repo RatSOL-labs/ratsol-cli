@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use crate::result::{Counterexample, FunctionStatus, Status, StorageWord, VerifyResult};
+use crate::result::{Counterexample, ProofStatus, Status, StorageWord, VerifyResult};
 
 /// What was verified against what, for the report's first line.
 pub struct Subject<'a> {
@@ -76,9 +76,9 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
         let _ = writeln!(out, "\nFunctions");
         for f in &r.functions {
             let status = match f.status {
-                FunctionStatus::Proved => "proved",
-                FunctionStatus::Open => "open",
-                FunctionStatus::NotTried => "not tried",
+                ProofStatus::Proved => "proved",
+                ProofStatus::Open => "open",
+                ProofStatus::NotTried => "not tried",
             };
             let _ = writeln!(out, "  {status:<9} {}", f.signature);
             if let Some(cx) = &f.counterexample {

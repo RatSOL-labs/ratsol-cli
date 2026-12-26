@@ -22,6 +22,11 @@ pub struct VerifyResult {
     pub hashes: Hashes,
     pub theorem: Option<Theorem>,
     pub functions: Vec<Function>,
+    /// For a specification with an invariant, whether the deployment is proved to establish it.
+    /// `None` without an invariant, if the core did not get to the proof, or in a result from
+    /// before the core reported it.
+    #[serde(default)]
+    pub deployment: Option<Deployment>,
     /// What a PROVED result, or a DISPROVED one, relies on without proof.
     pub trusted: Vec<String>,
 }
@@ -100,25 +105,37 @@ pub struct Theorem {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Function {
     pub signature: String,
-    pub status: FunctionStatus,
+    pub status: ProofStatus,
     /// For an open function, each half of its statement that is not proved.
-    pub open: Vec<OpenHalf>,
+    pub open: Vec<OpenPart>,
     pub error: Option<String>,
     /// For an open function, a call that breaks its statement, if one was found.
     pub counterexample: Option<Counterexample>,
 }
 
+/// The proof that the deployment establishes the specification's invariant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Deployment {
+    pub status: ProofStatus,
+    /// Each part of the statement that is not proved.
+    pub open: Vec<OpenPart>,
+    /// The error the proof stopped with, or why it was not tried.
+    pub error: Option<String>,
+    pub theorem: Option<Theorem>,
+}
+
+/// How far the proof about a function, or about the deployment, got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum FunctionStatus {
+pub enum ProofStatus {
     Proved,
     Open,
     NotTried,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct OpenHalf {
-    /// What this half of the statement asks of the call.
+pub struct OpenPart {
+    /// What this part of the statement asks of the call, or of the deployment.
     pub requirement: String,
     /// The goals left open, one per path through the code.
     pub goals: Vec<String>,
@@ -192,6 +209,7 @@ impl VerifyResult {
             hashes: Hashes::default(),
             theorem: None,
             functions: Vec::new(),
+            deployment: None,
             trusted: Vec::new(),
         }
     }
@@ -249,11 +267,7 @@ mod tests {
             "d8044d60cd2f04ca28d89a996cb4cc8ccef920ec1129516a3e595c3f07c299c1"
         );
         assert_eq!(r.functions.len(), 2);
-        assert!(
-            r.functions
-                .iter()
-                .all(|f| f.status == FunctionStatus::Proved)
-        );
+        assert!(r.functions.iter().all(|f| f.status == ProofStatus::Proved));
         assert!(!r.trusted.is_empty());
     }
 
@@ -267,7 +281,7 @@ mod tests {
         );
         let f = &r.functions[0];
         assert_eq!(f.signature, "setOwner(address)");
-        assert_eq!(f.status, FunctionStatus::Open);
+        assert_eq!(f.status, ProofStatus::Open);
         assert_eq!(f.open.len(), 1);
         assert!(f.open[0].goals[0].ends_with("⊢ False"));
         assert!(r.theorem.unwrap().axioms.contains(&"sorryAx".to_string()));
@@ -338,6 +352,18 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_deployment() {
+        let d: Deployment = serde_json::from_str(
+            r#"{"status": "notTried", "open": [], "error": "a string", "theorem": null}"#,
+        )
+        .unwrap();
+        assert_eq!(d.status, ProofStatus::NotTried);
+        assert_eq!(d.error.as_deref(), Some("a string"));
+        // a result from before the deployment was reported reads as having none
+        assert_eq!(fixture("owner-proved.json").deployment, None);
+    }
+
+    #[test]
     fn reads_an_error_result() {
         let r = fixture("owner-buggy-error.json");
         assert_eq!(r.status, Status::Error);
@@ -360,6 +386,7 @@ mod tests {
             [
                 "compiler",
                 "contract",
+                "deployment",
                 "functions",
                 "hashes",
                 "reason",
