@@ -108,7 +108,7 @@ Not verified, without a specification:
   Free (src/Store.sol)
 ```
 
-The contracts without a specification do not change the exit code. A specification whose contract no file in `src` declares, or several do, is an `ERROR`. If no contract has a specification, the command exits with 1.
+The contracts without a specification do not change the exit code. Foundry's tests and scripts (`.t.sol`, `.s.sol`), abstract contracts, interfaces and libraries are not among them. A specification whose contract no file in `src` declares, or several do, is an `ERROR`. If no contract has a specification, the command exits with 1.
 
 The contracts are compiled with the settings of `foundry.toml`, from `[profile.default]` and the profile that `$FOUNDRY_PROFILE` names, so that the Yul that is proved is the Yul `forge build` produces:
 
@@ -122,7 +122,7 @@ The contracts are compiled with the settings of `foundry.toml`, from `[profile.d
 | `via_ir` | Must be `true` |
 | `evm_version` | Must be `cancun` |
 
-Another value of the last three, or no `via_ir` or `evm_version`, makes every result an `ERROR` that names the setting. So does a setting that changes the Yul and that `ratsol` does not follow: `extends`, `optimizer_details`, `revert_strings`, `via_ssa_cfg` or `compilation_restrictions`. Settings that change only the metadata, such as `bytecode_hash`, are not read: with one, the bytecode hashes in the report differ from those of your build. Neither are Foundry's global configuration and its environment variables other than `$FOUNDRY_PROFILE`.
+Another value of the last three, or no `via_ir` or `evm_version`, makes every result an `ERROR` that names the setting. So does a setting that changes the Yul and that `ratsol` does not follow: `extends`, `optimizer_details`, `revert_strings`, `via_ssa_cfg` or `compilation_restrictions`. Settings that change only the metadata, such as `bytecode_hash`, are not read: with one, the bytecode hashes in the report differ from those of your build. Neither are Foundry's global configuration and its environment variables other than `$FOUNDRY_PROFILE`, except by `forge remappings`.
 
 `ratsol.toml` is optional. Its keys, all of them optional but `name`; an unknown key is an error:
 
