@@ -13,7 +13,7 @@
 //! `RATSOL_CVC5`. Every other test runs without cvc5, whatever `RATSOL_CVC5` and `PATH` hold. No
 //! test uses what `ratsol setup` installed.
 //!
-//! A proof takes from several seconds to about 7 minutes, and up to 4.4 GB of memory, both for
+//! A proof takes from several seconds to about 7 minutes, and up to 4.5 GB of memory, both for
 //! ERC20, so they run one at a time. Every JSON result is checked against the schema in the
 //! ratsol-lean checkout.
 
