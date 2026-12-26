@@ -129,7 +129,7 @@ struct VerifyArgs {
     keep_work_dir: bool,
 
     /// The heartbeat limit for the proof (Lean's maxHeartbeats); 0 means no limit.
-    #[arg(long, default_value_t = 4_000_000)]
+    #[arg(long, default_value_t = 10_000_000)]
     max_heartbeats: u64,
 }
 

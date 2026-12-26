@@ -86,7 +86,7 @@ The theorem about the deployment is listed after the one about the functions.
 | `--lean-dir <dir>` | A built checkout of ratsol-lean; defaults to `$RATSOL_LEAN_DIR`, then to the core `ratsol setup` installed |
 | `--json` | Print the result as JSON instead of a report |
 | `--keep-work-dir` | Keep the working directory (`solc`'s output, the Lean file) and print its path |
-| `--max-heartbeats <n>` | The heartbeat limit for the proof (default 4000000) |
+| `--max-heartbeats <n>` | The heartbeat limit for the proof (default 10000000) |
 
 `ratsol verify` exits with 0 if the result is `PROVED` and with 1 otherwise. A usage error exits with 2.
 
