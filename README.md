@@ -155,7 +155,8 @@ This layer passes raw inputs to the Lean core and never transforms anything that
 
 | Path | Purpose |
 |---|---|
-| `src/main.rs` | The commands, `ratsol verify` and `ratsol spec new` |
+| `src/main.rs` | The commands, and `ratsol spec new` |
+| `src/verify.rs` | `ratsol verify` |
 | `src/spec_new.rs` | Finding the source file and writing the skeleton for `ratsol spec new` |
 | `src/setup.rs` | `ratsol setup` |
 | `src/doctor.rs` | `ratsol doctor` |
