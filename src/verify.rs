@@ -6,8 +6,8 @@ use std::process::ExitCode;
 
 use crate::paths::{Home, find_program, variable};
 use crate::project::{self, Project, Target};
-use crate::result::{Status, VerifyResult};
-use crate::{cvc5, lean, report, solc};
+use crate::result::{Contract, ProjectResult, Status, VerifyResult};
+use crate::{cvc5, lean, lean_core, report, solc};
 
 #[derive(clap::Args)]
 pub struct VerifyArgs {
@@ -39,7 +39,8 @@ pub struct VerifyArgs {
     #[arg(long)]
     lean_dir: Option<PathBuf>,
 
-    /// Print the result as JSON (schema/verify-result.v1.schema.json in ratsol-lean).
+    /// Print the result as JSON (schema/verify-result.v1.schema.json in ratsol-lean), or without a
+    /// source file, the results of the project (schema/project-result.v1.schema.json in ratsol-cli).
     #[arg(long)]
     json: bool,
 
@@ -341,7 +342,7 @@ fn exit_code(proved: bool) -> ExitCode {
     }
 }
 
-/// Verifies `target` of `project`, and prints its report.
+/// Verifies `target` of `project`, and prints its report unless the result is to be JSON.
 fn verify_target(
     args: &VerifyArgs,
     tools: &Result<Tools, String>,
@@ -352,11 +353,10 @@ fn verify_target(
     let source = match &target.source {
         Ok(source) => source,
         Err(e) => {
-            let outcome = Outcome::error(e.clone());
-            println!(
-                "{}",
-                report::render_without_contract(&spec, &outcome.result)
-            );
+            let outcome = Outcome::error(format!("{spec}: {e}"));
+            if !args.json {
+                println!("{}", report::render_without_contract(&spec, e));
+            }
             return outcome;
         }
     };
@@ -366,44 +366,73 @@ fn verify_target(
         source,
         spec: &project.root.join(&target.spec),
     };
-    let outcome = run(args, tools, &job);
-    let subject = report::Subject {
-        contract: &target.contract,
-        source: &source.display().to_string(),
-        spec: &spec,
-    };
-    println!("{}", report::render(&subject, &outcome.result));
+    let mut outcome = run(args, tools, &job);
+    let source = source.display().to_string();
+    if !args.json {
+        let subject = report::Subject {
+            contract: &target.contract,
+            source: &source,
+            spec: &spec,
+        };
+        println!("{}", report::render(&subject, &outcome.result));
+    }
+    if outcome.raw.is_none() {
+        // among other results, one of the CLI's own must say what it is about
+        outcome.result.contract = Some(Contract {
+            source,
+            name: target.contract.clone(),
+        });
+    }
     outcome
 }
 
-/// Verifies the contracts of the project that the working directory is in. Returns whether there is
-/// one and every one is proved, or why nothing could be verified.
+/// Verifies the contracts of `project`. Returns whether there is one and every one is proved, or why
+/// nothing could be verified.
 fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> {
     let declared = project.declared()?;
     let targets = project.targets(&declared)?;
+    let unspecified = project.unspecified(&declared, &targets);
+    if targets.is_empty() {
+        eprintln!(
+            "no contract of the project has a specification: start one with `ratsol spec new \
+             <CONTRACT>`"
+        );
+    }
+    let tools = Tools::find(args);
     let mut statuses = Vec::new();
-    if !targets.is_empty() {
-        let tools = Tools::find(args);
-        for target in &targets {
-            statuses.push(verify_target(args, &tools, project, target).result.status);
+    let mut results = Vec::new();
+    for target in &targets {
+        let outcome = verify_target(args, &tools, project, target);
+        statuses.push(outcome.result.status);
+        if args.json {
+            results.push((outcome.result.status, outcome.json()));
         }
+    }
+    if args.json {
+        let core = tools.ok().and_then(|t| lean_core::head(&t.lean_dir));
+        let unspecified = unspecified.into_iter().map(|d| Contract {
+            source: d.source.display().to_string(),
+            name: d.name.clone(),
+        });
+        let result = ProjectResult::new(core, results, unspecified.collect())?;
+        print_json(&result);
+        return Ok(result.ok);
+    }
+    if !statuses.is_empty() {
         println!("{}", report::count(&statuses));
     }
-    let unspecified = project.unspecified(&declared, &targets);
     if !unspecified.is_empty() {
         println!("\nNot verified, without a specification:");
         for d in unspecified {
             println!("  {} ({})", d.name, d.source.display());
         }
     }
-    if targets.is_empty() {
-        return Err(
-            "no contract of the project has a specification: start one with `ratsol spec new \
-             <CONTRACT>`"
-                .into(),
-        );
-    }
-    Ok(statuses.iter().all(|s| *s == Status::Proved))
+    Ok(!statuses.is_empty() && statuses.iter().all(|s| *s == Status::Proved))
+}
+
+fn print_json(result: &ProjectResult) {
+    let text = serde_json::to_string_pretty(result).expect("a result serializes");
+    println!("{text}");
 }
 
 pub fn verify(args: &VerifyArgs) -> ExitCode {
@@ -425,6 +454,11 @@ pub fn verify(args: &VerifyArgs) -> ExitCode {
         Ok(proved) => exit_code(proved),
         Err(e) => {
             eprintln!("error: {e}");
+            if args.json {
+                let error = Outcome::error(e);
+                let results = vec![(Status::Error, error.json())];
+                print_json(&ProjectResult::new(None, results, vec![]).expect("the result is JSON"));
+            }
             ExitCode::FAILURE
         }
     }

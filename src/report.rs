@@ -26,10 +26,9 @@ pub fn count(statuses: &[Status]) -> String {
     format!("{n} {contracts}: {}", each.join(", "))
 }
 
-/// The report on `r`, about the specification `spec`, whose contract was not found.
-pub fn render_without_contract(spec: &str, r: &VerifyResult) -> String {
-    let reason = r.reason.as_deref().unwrap_or_default().trim_end();
-    format!("{spec}: {}\n\n{reason}\n", r.status.name())
+/// The report on the specification `spec`, whose contract was not found for the reason `why`.
+pub fn render_without_contract(spec: &str, why: &str) -> String {
+    format!("{spec}: {}\n\n{why}\n", Status::Error.name())
 }
 
 /// Indents every line of `text` by `n` spaces.
@@ -254,7 +253,7 @@ mod tests {
     #[test]
     fn reports_a_specification_without_a_contract() {
         assert_eq!(
-            render_without_contract("spec/C.spec", &VerifyResult::error("no contract C in src")),
+            render_without_contract("spec/C.spec", "no contract C in src"),
             "spec/C.spec: ERROR\n\nno contract C in src\n"
         );
     }

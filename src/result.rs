@@ -5,7 +5,10 @@
 //! report; with `--json` it prints the core's bytes unchanged instead. It writes a result itself
 //! only when it gets none from the core (`VerifyResult::error`).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 /// The schema version these types follow.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -31,7 +34,7 @@ pub struct VerifyResult {
     pub trusted: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Status {
     Proved,
@@ -249,8 +252,64 @@ impl VerifyResult {
     }
 }
 
+/// The results of a project's contracts (`schema/project-result.v1.schema.json`).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectResult {
+    pub schema_version: u32,
+    pub ratsol: Versions,
+    /// Whether there is a result and every one is PROVED: exactly then the exit code is 0.
+    pub ok: bool,
+    /// The number of results with each status.
+    pub summary: BTreeMap<Status, usize>,
+    /// Each contract's result, as the core wrote it.
+    pub results: Vec<Box<RawValue>>,
+    /// The contracts that were not verified because they have no specification.
+    pub unspecified: Vec<Contract>,
+}
+
+/// What wrote the results.
+#[derive(Debug, Serialize)]
+pub struct Versions {
+    /// The version of this command.
+    pub version: &'static str,
+    /// The commit of the Lean core, if it is known.
+    pub core: Option<String>,
+}
+
+impl ProjectResult {
+    /// `results` holds each result's status and its JSON.
+    pub fn new(
+        core: Option<String>,
+        results: Vec<(Status, String)>,
+        unspecified: Vec<Contract>,
+    ) -> Result<Self, String> {
+        let mut summary = BTreeMap::from(Status::ALL.map(|s| (s, 0)));
+        for (status, _) in &results {
+            *summary.entry(*status).or_default() += 1;
+        }
+        Ok(ProjectResult {
+            schema_version: 1,
+            ratsol: Versions {
+                version: env!("CARGO_PKG_VERSION"),
+                core,
+            },
+            ok: !results.is_empty() && summary[&Status::Proved] == results.len(),
+            summary,
+            results: results
+                .into_iter()
+                .map(|(_, json)| RawValue::from_string(json.trim_end().to_string()))
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("a result is not JSON: {e}"))?,
+            unspecified,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     fn fixture(name: &str) -> VerifyResult {
@@ -443,5 +502,43 @@ mod tests {
         json["schemaVersion"] = 0.into();
         let err = VerifyResult::parse(&json.to_string()).unwrap_err();
         assert!(err.contains("schema version 0"), "{err}");
+    }
+
+    /// A project's result as JSON, checked against its schema.
+    fn project_json(results: Vec<(Status, String)>, unspecified: Vec<Contract>) -> Value {
+        let result = ProjectResult::new(None, results, unspecified).unwrap();
+        let json = serde_json::to_value(&result).unwrap();
+        let path = "/schema/project-result.v1.schema.json";
+        let schema = std::fs::read_to_string([env!("CARGO_MANIFEST_DIR"), path].concat()).unwrap();
+        let schema: Value = serde_json::from_str(&schema).unwrap();
+        jsonschema::validate(&schema, &json).unwrap();
+        json
+    }
+
+    #[test]
+    fn gathers_the_results_of_a_project() {
+        let proved = (Status::Proved, "{\"b\": 1, \"a\": 2}\n".to_string());
+        let json = project_json(vec![proved.clone()], vec![]);
+        assert_eq!(json["ok"], true);
+
+        let error = (Status::Error, "{}".to_string());
+        let free = Contract {
+            source: "src/Free.sol".into(),
+            name: "Free".into(),
+        };
+        let json = project_json(vec![proved.clone(), error], vec![free]);
+        assert_eq!(json["ok"], false);
+        assert_eq!(json["summary"]["PROVED"], 1);
+        assert_eq!(json["summary"]["ERROR"], 1);
+        assert_eq!(json["summary"]["UNKNOWN"], 0);
+        assert_eq!(json["unspecified"][0]["name"], "Free");
+
+        // nothing was proved
+        assert_eq!(project_json(vec![], vec![])["ok"], false);
+
+        // a result is as the core wrote it
+        let result = ProjectResult::new(None, vec![proved], vec![]).unwrap();
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(text.contains("{\"b\": 1, \"a\": 2}"), "{text}");
     }
 }
