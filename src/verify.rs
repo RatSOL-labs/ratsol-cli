@@ -302,7 +302,9 @@ fn verify_source(args: &VerifyArgs, source: &Path) -> ExitCode {
                 Some(spec) => spec.clone(),
                 None => project.root.join(&by_convention),
             };
-            let outcome = if args.spec.is_none() && !path.is_file() {
+            let outcome = if let Err(e) = std::fs::metadata(project.root.join(&name)) {
+                Outcome::error(format!("cannot read {}: {e}", name.display()))
+            } else if args.spec.is_none() && !path.is_file() {
                 Outcome::error(format!(
                     "{contract} has no specification at {}: write one, or pass --spec",
                     by_convention.display()

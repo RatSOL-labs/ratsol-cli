@@ -98,6 +98,24 @@ fn a_project_without_specifications_does_not_pass() {
 }
 
 #[test]
+fn a_missing_file_is_named() {
+    let dir = project();
+    std::fs::remove_file(dir.path().join("spec/Store.spec")).unwrap();
+    for (source, says) in [
+        ("src/Gone.sol", "cannot read src/Gone.sol"),
+        (
+            "src/Store.sol",
+            "Store has no specification at spec/Store.spec",
+        ),
+    ] {
+        let out = verify(dir.path(), &[source]).output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains(says), "{text}");
+    }
+}
+
+#[test]
 fn a_misspelled_setting_is_an_error() {
     let dir = project();
     let config = dir.path().join("ratsol.toml");
