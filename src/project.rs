@@ -191,6 +191,18 @@ impl Project {
         sources::declared(&self.root, &self.src, &self.libs)
     }
 
+    /// The source that `ratsol.toml` gives for `contract`, from the root, if it gives exactly one.
+    pub fn listed_source(&self, contract: &str) -> Option<PathBuf> {
+        let mut sources: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| e.name == contract)
+            .filter_map(|e| self.source_name(&self.root, e.source.as_deref()?))
+            .collect();
+        sources.dedup();
+        (sources.len() == 1).then(|| sources.remove(0))
+    }
+
     /// The file that declares `contract`, one of `declared`; `how` says how to choose one of
     /// several.
     pub fn source_of(
@@ -446,9 +458,11 @@ mod tests {
                 target("A", "src/A.sol", "spec/a/A.spec")
             ]
         );
+        let project = read(&dir).unwrap();
+        assert_eq!(project.listed_source("D"), Some("src/D2.sol".into()));
+        assert_eq!(project.listed_source("A"), None);
         // the other D
         assert_eq!(unspecified, ["D"]);
-        let project = read(&dir).unwrap();
         assert_eq!(project.spec_of("A", None), Path::new("spec/a/A.spec"));
     }
 

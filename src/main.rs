@@ -116,10 +116,11 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
     let dir = working_dir()?;
     let (project, given) = match &args.source {
         Some(source) => project_of(source).map(|(project, name)| (project, Some(name)))?,
-        None => (
-            project_in(&dir)?.unwrap_or_else(|| Project::none(&dir)),
-            None,
-        ),
+        None => {
+            let project = project_in(&dir)?.unwrap_or_else(|| Project::none(&dir));
+            let listed = project.listed_source(&args.contract);
+            (project, listed)
+        }
     };
     let from_root = project.spec_of(&args.contract, given.as_deref());
     let path = if project.root == dir {
