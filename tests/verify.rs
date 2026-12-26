@@ -345,11 +345,66 @@ fn inheritance_is_unsupported() {
     );
     assert_eq!(r["status"], "UNSUPPORTED", "{r:#}");
     assert_eq!(code, 1);
-    assert!(
-        r["reason"]
-            .as_str()
-            .unwrap()
-            .contains("inherits from other contracts")
+    assert!(r["reason"].as_str().unwrap().ends_with(
+        "inherits from other contracts, which is outside the supported subset (Inherits.sol:9)"
+    ));
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn loops_and_recursion_are_unsupported() {
+    let spec = examples_dir().join("spec").join("Owner.spec");
+    // the loop is in an imported file, whose other loop the contract does not call
+    let contracts = [
+        ("Sums", "a `for` loop (lib/Series.sol:7)"),
+        ("Halves", "the recursive function `_log` (Loops.sol:22)"),
+    ];
+    for (contract, uses) in contracts {
+        let (code, r) = verify_json(
+            &fixture(""),
+            &[
+                "Loops.sol",
+                "--contract",
+                contract,
+                "--spec",
+                spec.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(r["status"], "UNSUPPORTED", "{contract}: {r:#}");
+        assert_eq!(code, 1);
+        assert_eq!(
+            r["reason"],
+            format!("the contract uses what ratsol verify does not support: {uses}"),
+            "{contract}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn a_loop_in_the_constructor_matters_to_an_invariant_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let verify = |invariant: &str| {
+        let spec = dir.path().join("Starts.spec");
+        let text = format!(
+            "spec Starts {{\n{invariant}  function total() returns (uint256) {{\n    \
+             reverts_if msg.value != 0;\n    ensures result == total;\n  }}\n}}\n"
+        );
+        std::fs::write(&spec, text).unwrap();
+        let args = ["Loops.sol", "--contract", "Starts", "--spec"];
+        verify_json(
+            &fixture(""),
+            &[&args[..], &[spec.to_str().unwrap()]].concat(),
+        )
+        .1
+    };
+    let r = verify("");
+    assert_eq!(r["status"], "PROVED", "{r:#}");
+    let r = verify("  invariant total <= 3;\n");
+    assert_eq!(r["status"], "UNSUPPORTED", "{r:#}");
+    assert_eq!(
+        r["reason"],
+        "the contract uses what ratsol verify does not support: a `for` loop (Loops.sol:32)"
     );
 }
 
@@ -358,24 +413,18 @@ fn inheritance_is_unsupported() {
 fn what_the_model_leaves_out_is_unsupported() {
     // each contract of Environment.sol, and what the reason names
     let contracts = [
+        ("Deadline", "`block.timestamp` (Environment.sol:12)"),
+        ("CreatedAt", "`block.number` (Environment.sol:22)"),
+        ("Creates", "`create` in assembly (Environment.sol:32)"),
+        ("CodeHash", "`<address>.codehash` (Environment.sol:42)"),
+        ("Origin", "`tx.origin` (Environment.sol:50)"),
+        ("Balance", "`<address>.balance` (Environment.sol:58)"),
+        ("Self", "`this` (Environment.sol:66)"),
+        ("Sends", "`call` (Environment.sol:75)"),
         (
-            "Deadline",
-            "the runtime code uses timestamp (block.timestamp)",
+            "Destroys",
+            "`selfdestruct` in assembly (Environment.sol:86)",
         ),
-        ("CreatedAt", "the creation code uses number (block.number)"),
-        ("Creates", "the creation code uses create"),
-        (
-            "CodeHash",
-            "the creation code uses extcodehash (<address>.codehash)",
-        ),
-        ("Origin", "the runtime code uses origin (tx.origin)"),
-        (
-            "Balance",
-            "the runtime code uses selfbalance (address(this).balance)",
-        ),
-        ("Self", "the runtime code uses address (address(this))"),
-        ("Sends", "the runtime code uses gas (gasleft()), call"),
-        ("Destroys", "the runtime code uses selfdestruct"),
     ];
     // the contract is refused before its specification is read
     let spec = examples_dir().join("spec").join("Owner.spec");
@@ -394,7 +443,7 @@ fn what_the_model_leaves_out_is_unsupported() {
         assert_eq!(code, 1);
         assert_eq!(
             r["reason"],
-            format!("the contract depends on what ratsol verify does not model: {uses}"),
+            format!("the contract uses what ratsol verify does not support: {uses}"),
             "{contract}"
         );
     }

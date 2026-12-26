@@ -51,6 +51,8 @@ pub fn locate(
 pub struct Request<'a> {
     /// solc's standard JSON output.
     pub solc_output: &'a Path,
+    /// The directory solc ran in, where the core finds the sources for the lines in a reason.
+    pub source_dir: &'a Path,
     pub contract: &'a str,
     pub spec: &'a Path,
     /// Where the core writes the Lean file and the texts it reads.
@@ -71,6 +73,8 @@ pub fn arguments(request: &Request) -> Vec<String> {
         "verify".into(),
         "--solc-output".into(),
         path(request.solc_output),
+        "--source-dir".into(),
+        path(request.source_dir),
         "--contract".into(),
         request.contract.into(),
         "--spec".into(),
@@ -95,8 +99,14 @@ fn tail(text: &str, n: usize) -> String {
 }
 
 /// The arguments of `lake` for a skeleton specification of `contract`, from solc's output
-/// `solc_output`. The core writes its result to `output`. Paths must be absolute.
-pub fn spec_new_arguments(solc_output: &Path, contract: &str, output: &Path) -> Vec<String> {
+/// `solc_output`, which it wrote in `source_dir`. The core writes its result to `output`. Paths must be
+/// absolute.
+pub fn spec_new_arguments(
+    solc_output: &Path,
+    source_dir: &Path,
+    contract: &str,
+    output: &Path,
+) -> Vec<String> {
     let path = |p: &Path| p.display().to_string();
     vec![
         "exe".into(),
@@ -104,6 +114,8 @@ pub fn spec_new_arguments(solc_output: &Path, contract: &str, output: &Path) -> 
         "spec-new".into(),
         "--solc-output".into(),
         path(solc_output),
+        "--source-dir".into(),
+        path(source_dir),
         "--contract".into(),
         contract.into(),
         "--output".into(),
@@ -175,6 +187,7 @@ mod tests {
     fn passes_every_input() {
         let args = arguments(&Request {
             solc_output: Path::new("/w/solc-output.json"),
+            source_dir: Path::new("/p"),
             contract: "Owner",
             spec: Path::new("/s/Owner.spec"),
             work_dir: Path::new("/w/lean"),
@@ -184,11 +197,13 @@ mod tests {
         });
         assert_eq!(
             args.join(" "),
-            "exe ratsol-core verify --solc-output /w/solc-output.json --contract Owner \
-             --spec /s/Owner.spec --work-dir /w/lean --output /w/result.json --max-heartbeats 7"
+            "exe ratsol-core verify --solc-output /w/solc-output.json --source-dir /p \
+             --contract Owner --spec /s/Owner.spec --work-dir /w/lean --output /w/result.json \
+             --max-heartbeats 7"
         );
         let args = arguments(&Request {
             solc_output: Path::new("/w/solc-output.json"),
+            source_dir: Path::new("/p"),
             contract: "Owner",
             spec: Path::new("/s/Owner.spec"),
             work_dir: Path::new("/w/lean"),
@@ -206,13 +221,14 @@ mod tests {
     fn asks_for_a_skeleton() {
         let args = spec_new_arguments(
             Path::new("/w/solc-output.json"),
+            Path::new("/p"),
             "Owner",
             Path::new("/w/result.json"),
         );
         assert_eq!(
             args.join(" "),
-            "exe ratsol-core spec-new --solc-output /w/solc-output.json --contract Owner \
-             --output /w/result.json"
+            "exe ratsol-core spec-new --solc-output /w/solc-output.json --source-dir /p \
+             --contract Owner --output /w/result.json"
         );
     }
 

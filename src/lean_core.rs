@@ -13,7 +13,7 @@ use serde_json::Value;
 const REPOSITORY: &str = "https://github.com/RatSOL-labs/ratsol-lean";
 
 /// The commit of ratsol-lean that this version of the command runs.
-pub const COMMIT: &str = "d9082c5d53d0ebcb36d263f50d5ef454986dd47c";
+pub const COMMIT: &str = "237c5f7cd16c09e4fb6bbc3c2f4e30d39a937952";
 
 /// The Lake targets that `ratsol verify` needs: the executable it runs, with the solver, and the
 /// library. The executable does not import every module of the library that the proofs it writes do.

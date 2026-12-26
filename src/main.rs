@@ -203,6 +203,11 @@ fn compile(solc_path: &Path, source: &Path, content: &str, work: &Path) -> Resul
     Ok(path)
 }
 
+/// The directory solc runs in, from which the names of the sources in its output are paths.
+fn source_dir() -> Result<PathBuf, String> {
+    std::env::current_dir().map_err(|e| format!("cannot find the working directory: {e}"))
+}
+
 /// The text of the source file `path`.
 fn read_source(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
@@ -235,6 +240,7 @@ fn run_verify(args: &VerifyArgs, contract: &str, work: &Path) -> Result<CoreResu
     let output = work.join("result.json");
     let request = lean::Request {
         solc_output: &solc_output,
+        source_dir: &source_dir()?,
         contract,
         spec: &spec,
         work_dir: &lean_work,
@@ -329,7 +335,7 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
         .map_err(|e| format!("cannot create a working directory: {e}"))?;
     let solc_output = compile(&solc_path, &source, &content, work.path())?;
     let output = work.path().join("result.json");
-    let request = lean::spec_new_arguments(&solc_output, &args.contract, &output);
+    let request = lean::spec_new_arguments(&solc_output, &source_dir()?, &args.contract, &output);
     let text = spec_new::parse(&lean::run(&lean_dir, &request, &output)?)?;
     spec_new::write_new(&path, &text)?;
     Ok(path)
