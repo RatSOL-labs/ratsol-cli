@@ -1,0 +1,44 @@
+name: Installation problem
+description: cargo install, ratsol setup or ratsol doctor fails
+title: "Installation: "
+labels: [bug]
+body:
+  - type: dropdown
+    id: step
+    attributes:
+      label: Which step fails?
+      options:
+        - cargo install
+        - ratsol setup
+        - ratsol doctor
+        - The first ratsol verify
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The command you ran and everything it printed. This issue is public, so remove anything private, such as your user name in a path.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of ratsol doctor
+      description: Leave it empty if `cargo install` is what fails.
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The operating system, its version and the processor, such as macOS 26 on Apple silicon or Ubuntu 26.04 on x86-64.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `ratsol --version` prints, or the tag you are installing.
+    validations:
+      required: true

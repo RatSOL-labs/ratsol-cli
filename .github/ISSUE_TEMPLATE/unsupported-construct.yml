@@ -1,0 +1,46 @@
+name: Unsupported construct
+description: A contract is UNSUPPORTED or UNKNOWN because of the Solidity it uses
+title: "Support "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [release notes](https://github.com/RatSOL-labs/ratsol-cli/blob/main/CHANGELOG.md) list what is not supported yet. A report is still useful for something on the list: it shows what is needed most.
+        This issue is public: leave out code you cannot share.
+  - type: input
+    id: construct
+    attributes:
+      label: Construct
+      description: The construct the reason names, such as `block.timestamp` or inheritance.
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Contract
+      description: A small contract that uses it, or a link to a public one.
+      render: solidity
+    validations:
+      required: true
+  - type: textarea
+    id: specification
+    attributes:
+      label: Specification
+      description: What you want to prove about it. It need not be valid for `ratsol` yet.
+      render: text
+  - type: textarea
+    id: output
+    attributes:
+      label: Result
+      description: What `ratsol verify` prints.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `ratsol --version` prints.
+    validations:
+      required: true

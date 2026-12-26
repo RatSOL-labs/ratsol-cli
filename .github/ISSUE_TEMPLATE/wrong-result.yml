@@ -1,0 +1,58 @@
+name: Wrong result
+description: A PROVED for a contract that breaks its specification, or a DISPROVED for one that meets it
+title: "Wrong result: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A wrong result is the most serious problem `ratsol` can have, so these reports come first.
+        This issue is public: leave out code you cannot share. The smaller the contract, the sooner the cause is found.
+  - type: dropdown
+    id: result
+    attributes:
+      label: What is wrong?
+      options:
+        - PROVED, but the contract breaks the specification
+        - DISPROVED, but the contract meets the specification
+        - Something else in the report is wrong
+    validations:
+      required: true
+  - type: textarea
+    id: contract
+    attributes:
+      label: Contract
+      description: The whole source file, and the files it imports.
+      render: solidity
+    validations:
+      required: true
+  - type: textarea
+    id: specification
+    attributes:
+      label: Specification
+      description: The whole `.spec` file.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Why is the result wrong?
+      description: For a wrong PROVED, a call that breaks the specification, if you have one. For a wrong DISPROVED, what the call in the report really does.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Result
+      description: The command you ran, and what it prints with `--json`.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `ratsol --version` prints.
+    validations:
+      required: true
