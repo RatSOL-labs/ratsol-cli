@@ -1,8 +1,8 @@
 # ratsol-cli
 
-The command-line interface of Ratsol, written in Rust.
+The command-line interface of RatSOL, written in Rust.
 
-Ratsol aims to give Solidity smart contracts, including contracts written by AI, a machine-checked proof that they meet their specification. The proofs are built and checked by the Lean core in [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean). This repository is the thin layer around it.
+RatSOL aims to give Solidity smart contracts, including contracts written by AI, a machine-checked proof that they meet their specification. The proofs are built and checked by the Lean core in [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean). This repository is the thin layer around it.
 
 > **Status:** public beta (0.x). `ratsol verify` proves a contract against its specification for a subset of Solidity, which leaves out, among others, inheritance, calls to other contracts, loops, structs, arrays and strings in storage, and `block.timestamp`: a contract that uses one of them is reported as `UNSUPPORTED`. [CHANGELOG.md](CHANGELOG.md) lists what is supported, the limits, and what may still change before 1.0. A proof covers what the specification says, and does not replace an audit.
 
@@ -96,6 +96,8 @@ The theorem about the deployment is listed after the one about the functions.
 
 In a project, the source is named by its path from the project's root and compiled with the project's settings, as described below. Outside one, it is named by its path as given and compiled with the optimizer on and 200 runs. `solc` writes that name into the Yul and the metadata, so the hashes in the report depend on it.
 
+A specification says when each function reverts and what holds after a call that does not. The language is described in [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean#specifications), and [`ratsol-examples`](https://github.com/RatSOL-labs/ratsol-examples/tree/main/spec) has eight to start from.
+
 ### Foundry projects
 
 ```bash
@@ -185,14 +187,14 @@ The contract's source file is the only one in the project's source directory (`s
 | `PROVED` | The Lean kernel accepted the theorem that the contract's Yul meets the specification, with the standard axioms only, and accepted it again when `leanchecker` replayed the proof without the SMT solver's library, whose proofs the core rebuilds in Lean. If the specification has an invariant, the same holds of the theorem that the deployment establishes it |
 | `DISPROVED` | The theorem was not proved, and a function has a counterexample: a call that `cvc5` proposed and the Lean core replayed on the semantics and found to break the function's specification. The report shows the call, the ghost variables' values and the storage before it, and any other value a `forall` was tried on, under the function |
 | `UNKNOWN` | The theorem was neither proved nor disproved, which says nothing either way. The report lists the goals left open for each function, and its reason says why the SMT solver did not close them. A specification with an invariant is also `UNKNOWN` when every function is proved but not that the deployment establishes the invariant; the report gives that reason. So a constructor that breaks the invariant is `UNKNOWN`, not `DISPROVED`, since no counterexample is looked for there, and so is one with a parameter that is not of a value type, such as a `string` |
-| `UNSUPPORTED` | The contract or its Yul is outside the supported subset, has a loop or recursion, or uses what the core does not model: block and transaction data, balances, other accounts' code, the contract's own address, calls to other contracts, creating contracts and `selfdestruct`. A loop or recursion that only the constructor has matters only if the specification has an invariant. The reason names the construct with its file and line, such as `` `block.timestamp` (src/Sale.sol:12) `` |
+| `UNSUPPORTED` | The contract or its Yul is outside the supported subset (the [release notes](CHANGELOG.md#limits) list the limits), has `receive` or `fallback`, reads `msg.data`, has a loop or recursion, or uses what the core does not model: block and transaction data, balances, other accounts' code, the contract's own address, calls to other contracts, creating contracts and `selfdestruct`. A loop or recursion that only the constructor has matters only if the specification has an invariant. The reason names the construct with its file and line, such as `` `block.timestamp` (src/Sale.sol:12) `` |
 | `ERROR` | The input cannot be verified as given (a compile error, a specification that does not check, another compiler, …) |
 
 The report lists what the result relies on without proof (the trusted computing base and the assumptions of the model) only for a `PROVED` or a `DISPROVED` result, since nothing else is claimed. The JSON result always has the list. The solver is not on it: a counterexample is replayed before it is reported.
 
 `cvc5` must be the official 1.5.0 binary, checked by its SHA-256 and its `--version`, so that a result can be reproduced. One given with `--cvc5` or `$RATSOL_CVC5`, or installed by `ratsol setup`, that is not is an error; one on `PATH` that is not is left out. When no `cvc5` is used and a function of an `UNKNOWN` result has open goals, `ratsol verify` says why on stderr.
 
-With `--json` and a source file, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v1.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v1.schema.json) in ratsol-lean. Its README describes every field. If the CLI gets no result from the core (no `solc`, a `solc` or a `cvc5` that is not the pinned binary, no usable Lean core, or `ratsol-core` itself failed), it writes an `ERROR` result of its own in the same form. That result has the reason and nothing else: `trusted` is empty, because the list comes from the core.
+With `--json` and a source file, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v1.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v1.schema.json) in ratsol-lean. [`schema/README.md`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/README.md) there describes every field. If the CLI gets no result from the core (no `solc`, a `solc` or a `cvc5` that is not the pinned binary, no usable Lean core, or `ratsol-core` itself failed), it writes an `ERROR` result of its own in the same form. That result has the reason and nothing else: `trusted` is empty, because the list comes from the core.
 
 ## How it works
 
@@ -242,3 +244,7 @@ The end-to-end tests look for ratsol-lean and ratsol-examples next to this repos
 The installation is tested on clean Linux and macOS runners, by `.github/workflows/installation.yml`: `cargo install`, `ratsol setup`, `ratsol doctor`, `ratsol verify` on the Owner example, which must be `PROVED`, and `ratsol spec new`.
 
 To move to another version of the core, change `COMMIT` in `src/lean_core.rs` to a commit on ratsol-lean's `main`.
+
+## License
+
+[Apache License 2.0](LICENSE).
