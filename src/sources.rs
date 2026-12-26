@@ -111,12 +111,14 @@ fn files_in(
 }
 
 /// The contracts declared in the directory `src` of the project in `root`, by name. The libraries,
-/// in `libs`, are left out if they are inside it.
+/// in `libs`, are left out if they are inside it. A directory that is not there declares none.
 pub fn declared(root: &Path, src: &Path, libs: &[PathBuf]) -> Result<Vec<Declared>, String> {
     let mut files = Vec::new();
     let libs: Vec<_> = libs.iter().map(|l| plain(l)).collect();
-    files_in(root, &plain(src), &libs, &mut files)
-        .map_err(|e| format!("cannot look for contracts in {}: {e}", src.display()))?;
+    if root.join(src).exists() {
+        files_in(root, &plain(src), &libs, &mut files)
+            .map_err(|e| format!("cannot look for contracts in {}: {e}", src.display()))?;
+    }
     let mut all = Vec::new();
     for source in files {
         let text = std::fs::read(root.join(&source))
@@ -204,10 +206,8 @@ mod tests {
         assert_eq!(declared("src").unwrap(), all);
         assert_eq!(declared("./src/").unwrap(), all);
         assert_eq!(declared(".").unwrap(), all);
-        let err = declared("none").unwrap_err();
-        assert!(
-            err.starts_with("cannot look for contracts in none"),
-            "{err}"
-        );
+        assert_eq!(declared("none").unwrap(), Vec::<String>::new());
+        let err = declared("src/B.sol").unwrap_err();
+        assert!(err.starts_with("cannot look for contracts in "), "{err}");
     }
 }
