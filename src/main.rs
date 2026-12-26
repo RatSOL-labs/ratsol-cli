@@ -16,6 +16,7 @@ mod report;
 mod result;
 mod setup;
 mod solc;
+mod sources;
 mod spec_new;
 mod verify;
 
