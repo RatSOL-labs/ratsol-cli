@@ -2,7 +2,9 @@
 
 use std::fmt::Write;
 
-use crate::result::{Counterexample, FunctionStatus, Status, StorageWord, VerifyResult};
+use crate::result::{
+    Counterexample, OpenPart, ProofStatus, Status, StorageWord, Theorem, VerifyResult,
+};
 
 /// What was verified against what, for the report's first line.
 pub struct Subject<'a> {
@@ -57,6 +59,44 @@ fn counterexample(out: &mut String, cx: &Counterexample) {
     }
 }
 
+fn status(s: ProofStatus) -> &'static str {
+    match s {
+        ProofStatus::Proved => "proved",
+        ProofStatus::Open => "open",
+        ProofStatus::NotTried => "not tried",
+    }
+}
+
+/// The goals a proof left open and the error it stopped with, under what it is about.
+fn unproved(out: &mut String, open: &[OpenPart], error: Option<&str>) {
+    for part in open {
+        let n = part.goals.len();
+        let goals = if n == 1 {
+            "1 goal".to_string()
+        } else {
+            format!("{n} goals")
+        };
+        let _ = writeln!(out, "            {}; {goals} left open:", part.requirement);
+        for goal in &part.goals {
+            let _ = writeln!(out, "{}\n", indent(goal, 14));
+        }
+    }
+    if let Some(error) = error {
+        let _ = writeln!(out, "            the proof stopped with an error:");
+        let _ = writeln!(out, "{}", indent(error, 14));
+    }
+}
+
+fn theorem(out: &mut String, t: &Theorem) {
+    let _ = writeln!(out, "Theorem   {}: {}", t.name, t.statement);
+    let axioms = if t.axioms.is_empty() {
+        "none".to_string()
+    } else {
+        t.axioms.join(", ")
+    };
+    let _ = writeln!(out, "Axioms    {axioms}");
+}
+
 /// The report on `r`.
 pub fn render(subject: &Subject, r: &VerifyResult) -> String {
     let mut out = String::new();
@@ -75,31 +115,24 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
     if !r.functions.is_empty() {
         let _ = writeln!(out, "\nFunctions");
         for f in &r.functions {
-            let status = match f.status {
-                FunctionStatus::Proved => "proved",
-                FunctionStatus::Open => "open",
-                FunctionStatus::NotTried => "not tried",
-            };
-            let _ = writeln!(out, "  {status:<9} {}", f.signature);
+            let _ = writeln!(out, "  {:<9} {}", status(f.status), f.signature);
             if let Some(cx) = &f.counterexample {
                 counterexample(&mut out, cx);
             }
-            for half in &f.open {
-                let n = half.goals.len();
-                let goals = if n == 1 {
-                    "1 goal".to_string()
-                } else {
-                    format!("{n} goals")
-                };
-                let _ = writeln!(out, "            {}; {goals} left open:", half.requirement);
-                for goal in &half.goals {
-                    let _ = writeln!(out, "{}\n", indent(goal, 14));
-                }
+            unproved(&mut out, &f.open, f.error.as_deref());
+        }
+    }
+
+    if let Some(d) = &r.deployment {
+        let _ = writeln!(out, "\nDeployment");
+        let _ = writeln!(out, "  {:<9} establishes the invariant", status(d.status));
+        if d.status == ProofStatus::NotTried {
+            // no proof ran: the error says why there is no statement
+            if let Some(error) = &d.error {
+                let _ = writeln!(out, "{}", indent(error, 12));
             }
-            if let Some(error) = &f.error {
-                let _ = writeln!(out, "            the proof stopped with an error:");
-                let _ = writeln!(out, "{}", indent(error, 14));
-            }
+        } else {
+            unproved(&mut out, &d.open, d.error.as_deref());
         }
     }
 
@@ -107,13 +140,10 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
         out.push('\n');
     }
     if let Some(t) = &r.theorem {
-        let _ = writeln!(out, "Theorem   {}: {}", t.name, t.statement);
-        let axioms = if t.axioms.is_empty() {
-            "none".to_string()
-        } else {
-            t.axioms.join(", ")
-        };
-        let _ = writeln!(out, "Axioms    {axioms}");
+        theorem(&mut out, t);
+    }
+    if let Some(t) = r.deployment.as_ref().and_then(|d| d.theorem.as_ref()) {
+        theorem(&mut out, t);
     }
     if let Some(c) = &r.compiler {
         let ir = if c.via_ir {
@@ -179,7 +209,7 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::result::Ghost;
+    use crate::result::{Deployment, Ghost};
 
     fn fixture(name: &str) -> VerifyResult {
         let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -287,6 +317,76 @@ mod tests {
             ),
             "{text}"
         );
+    }
+
+    /// Owner's proof, with `deployment` in the result.
+    fn with_deployment(deployment: Deployment) -> String {
+        let mut r = fixture("owner-proved.json");
+        r.deployment = Some(deployment);
+        render(&OWNER, &r)
+    }
+
+    #[test]
+    fn reports_a_proved_deployment() {
+        let text = with_deployment(Deployment {
+            status: ProofStatus::Proved,
+            open: vec![],
+            error: None,
+            theorem: Some(Theorem {
+                name: "contractDeploys".into(),
+                statement: "DeploymentEstablishes".into(),
+                axioms: vec!["propext".into()],
+            }),
+        });
+        assert!(
+            text.contains(
+                "  proved    owner()\n\nDeployment\n  proved    establishes the invariant\n\nTheorem "
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "Theorem   contractDeploys: DeploymentEstablishes\nAxioms    propext\nCompiler "
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn reports_an_open_deployment() {
+        let text = with_deployment(Deployment {
+            status: ProofStatus::Open,
+            open: vec![OpenPart {
+                requirement: "a deployment must end".into(),
+                goals: vec!["arg0 : ℕ\n⊢ False".into()],
+            }],
+            error: None,
+            theorem: None,
+        });
+        assert!(
+            text.contains(
+                "  open      establishes the invariant\n            a deployment must end; 1 goal \
+                 left open:\n              arg0 : ℕ\n              ⊢ False\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn reports_a_deployment_that_was_not_tried() {
+        let text = with_deployment(Deployment {
+            status: ProofStatus::NotTried,
+            open: vec![],
+            error: Some("a parameter is a string".into()),
+            theorem: None,
+        });
+        assert!(
+            text.contains(
+                "  not tried establishes the invariant\n            a parameter is a string\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("stopped with an error"), "{text}");
     }
 
     #[test]

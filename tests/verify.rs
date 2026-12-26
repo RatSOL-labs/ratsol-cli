@@ -496,6 +496,25 @@ fn every_mutant_is_disproved() {
             "include(uint128)",
             "reverts_if does not hold and the call returned, but ensures does not hold",
         ),
+        (
+            "ListingTruncatedPrice",
+            "Listing",
+            "raise(uint96)",
+            "reverts_if holds, but the call did not revert",
+        ),
+        (
+            "ListingWrongTag",
+            "Listing",
+            "describe(bytes4,bytes32)",
+            "reverts_if does not hold and the call returned, but ensures does not hold",
+        ),
+        (
+            "PositionBuggy",
+            "Position",
+            "settle(int256)",
+            // a loss that does not fit in an int256
+            "reverts_if holds, but the call did not revert",
+        ),
     ];
     let dir = tempfile::tempdir().unwrap();
     let cvc5 = cvc5();
@@ -532,6 +551,99 @@ fn every_mutant_is_disproved() {
             "{mutant}: the list for a counterexample"
         );
     }
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn every_example_with_an_invariant_is_proved() {
+    // no constructor; a uint256 argument; a write to a mapping; two fields packed in one slot
+    for contract in ["Vault", "Tally", "Token", "Range"] {
+        let source = format!("src/{contract}.sol");
+        let spec = format!("spec/{contract}.spec");
+        let (code, r) = verify_json(&examples_dir(), &[&source, "--spec", &spec]);
+        assert_eq!(r["status"], "PROVED", "{contract}: {r:#}");
+        assert_eq!(code, 0);
+        assert_eq!(r["reason"], Value::Null);
+        let functions = r["functions"].as_array().unwrap();
+        assert!(
+            functions.iter().all(|f| f["status"] == "proved"),
+            "{contract}: {r:#}"
+        );
+        // the deployment has a theorem of its own, on the same axioms
+        let deployment = &r["deployment"];
+        assert_eq!(deployment["status"], "proved", "{contract}: {r:#}");
+        assert_eq!(
+            deployment["theorem"]["axioms"],
+            serde_json::json!(["propext", "Classical.choice", "Quot.sound"]),
+            "{contract}"
+        );
+    }
+}
+
+/// Interval.spec for `contract`, one of the contracts in Interval.sol, and the result of
+/// `ratsol verify` on it.
+fn verify_interval(contract: &str) -> (i32, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("Interval.spec");
+    let text = std::fs::read_to_string(fixture("Interval.spec")).unwrap();
+    std::fs::write(
+        &spec,
+        text.replace("spec Interval {", &format!("spec {contract} {{")),
+    )
+    .unwrap();
+    verify_json(
+        &fixture(""),
+        &[
+            "Interval.sol",
+            "--contract",
+            contract,
+            "--spec",
+            spec.to_str().unwrap(),
+        ],
+    )
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn a_constructor_that_breaks_the_invariant_is_unknown() {
+    // with the check of the arguments, the deployment establishes the invariant
+    let (code, r) = verify_interval("Interval");
+    assert_eq!(r["status"], "PROVED", "{r:#}");
+    assert_eq!(code, 0);
+
+    // without it, only the deployment is not proved
+    let (code, r) = verify_interval("IntervalUnchecked");
+    assert_eq!(r["status"], "UNKNOWN", "{r:#}");
+    assert_eq!(code, 1);
+    assert_eq!(r["functions"][0]["status"], "proved", "{r:#}");
+    let deployment = &r["deployment"];
+    assert_eq!(deployment["status"], "open", "{r:#}");
+    assert_eq!(
+        deployment["open"][0]["requirement"],
+        "a deployment that ends normally must leave the invariant true"
+    );
+    assert_eq!(
+        r["reason"],
+        "every function keeps the invariant, but that the deployment establishes it is not \
+         proved: a deployment that ends normally must leave the invariant true (1 goal left open)"
+    );
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn a_constructor_with_a_string_is_unknown() {
+    let (code, r) = verify_interval("IntervalNamed");
+    assert_eq!(r["status"], "UNKNOWN", "{r:#}");
+    assert_eq!(code, 1);
+    assert_eq!(r["functions"][0]["status"], "proved", "{r:#}");
+    assert_eq!(r["deployment"]["status"], "notTried", "{r:#}");
+    // the reason names the type
+    let reason = r["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("every function keeps the invariant, but that the deployment"),
+        "{reason}"
+    );
+    assert!(reason.contains("string"), "{reason}");
 }
 
 #[test]
