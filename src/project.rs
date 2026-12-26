@@ -1,0 +1,512 @@
+//! A project: where its contracts and specifications are, and the settings it is compiled with.
+//!
+//! The root is the first directory, from the current one upwards, with a `ratsol.toml` or a
+//! `foundry.toml`. Paths in both files are relative to it, and solc names the sources by their paths
+//! from it, as `forge build` does.
+
+use std::path::{Component, Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::foundry::{self, Profile};
+use crate::solc::Settings;
+use crate::sources::{self, Declared, plain};
+
+/// The name of ratsol's own file.
+const FILE: &str = "ratsol.toml";
+
+/// `ratsol.toml`. An unknown key is an error.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    #[serde(default)]
+    project: ProjectTable,
+    #[serde(default)]
+    verify: VerifyTable,
+    #[serde(default)]
+    contract: Vec<Entry>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectTable {
+    src: Option<PathBuf>,
+    spec: Option<PathBuf>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifyTable {
+    max_heartbeats: Option<u64>,
+}
+
+/// A contract to verify, under `[[contract]]`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    name: String,
+    source: Option<PathBuf>,
+    spec: Option<PathBuf>,
+}
+
+/// A contract to verify, or a specification whose contract cannot be found.
+#[derive(Debug, PartialEq)]
+pub struct Target {
+    pub contract: String,
+    /// The file that declares the contract, from the root, or why there is none.
+    pub source: Result<PathBuf, String>,
+    /// The specification, from the root.
+    pub spec: PathBuf,
+}
+
+#[derive(Debug)]
+pub struct Project {
+    pub root: PathBuf,
+    src: PathBuf,
+    spec: PathBuf,
+    libs: Vec<PathBuf>,
+    entries: Vec<Entry>,
+    /// The settings to compile with, or the one that ratsol cannot follow.
+    pub settings: Result<Settings, String>,
+    /// Whether the remappings Foundry infers may be missing, because there is no `forge` to ask.
+    pub without_forge: bool,
+    pub max_heartbeats: Option<u64>,
+}
+
+/// The text of the file `path`, or `None` if there is no such file.
+fn read_optional(path: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+/// The absolute path `path` without `.` and `..`, which are resolved by name only.
+fn resolved(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The root of the project that the directory `dir` is in, if it is in one.
+pub fn find_root(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|d| d.join(FILE).is_file() || d.join(foundry::FILE).is_file())
+        .map(Path::to_path_buf)
+}
+
+impl Project {
+    /// What stands in for a project where there is none: the default settings, in `dir`.
+    pub fn none(dir: &Path) -> Project {
+        Project {
+            root: dir.to_path_buf(),
+            src: "src".into(),
+            spec: "spec".into(),
+            libs: vec!["lib".into()],
+            entries: Vec::new(),
+            settings: Ok(Settings::default()),
+            without_forge: false,
+            max_heartbeats: None,
+        }
+    }
+
+    /// The project in `root`, with the Foundry profile `profile`. `forge` gives the remappings; if
+    /// there is none, only those the project writes itself are known.
+    pub fn read(
+        root: &Path,
+        profile: Option<&str>,
+        forge: Option<&Path>,
+    ) -> Result<Project, String> {
+        let mut project = Project::none(root);
+        if let Some(text) = read_optional(&root.join(foundry::FILE))? {
+            let profile = Profile::read(&text, profile)?;
+            if let Some(src) = profile.src()? {
+                project.src = src;
+            }
+            project.libs = profile.libs()?;
+            let remappings = match forge {
+                Some(forge) => foundry::forge_remappings(forge, root),
+                None => read_optional(&root.join("remappings.txt"))
+                    .and_then(|file| profile.written_remappings(&file.unwrap_or_default())),
+            };
+            project.settings = remappings.and_then(|r| profile.settings(root, r));
+            project.without_forge = forge.is_none();
+        }
+        if let Some(text) = read_optional(&root.join(FILE))? {
+            let config: Config = toml::from_str(&text).map_err(|e| format!("{FILE}: {e}"))?;
+            if let Some(src) = config.project.src {
+                project.src = src;
+            }
+            if let Some(spec) = config.project.spec {
+                project.spec = spec;
+            }
+            project.max_heartbeats = config.verify.max_heartbeats;
+            project.entries = config.contract;
+        }
+        Ok(project)
+    }
+
+    /// The name of the source file `path`, given from the directory `dir`: its path from the root,
+    /// or `None` if it is not in the project.
+    pub fn source_name(&self, dir: &Path, path: &Path) -> Option<PathBuf> {
+        let path = dir.join(path);
+        if let Ok(name) = resolved(&path).strip_prefix(&self.root) {
+            return Some(name.to_path_buf());
+        }
+        // the same directory may be written in two ways, through a link
+        let root = std::fs::canonicalize(&self.root).ok()?;
+        let path = std::fs::canonicalize(path).ok()?;
+        path.strip_prefix(root).ok().map(Path::to_path_buf)
+    }
+
+    /// Where the specification of `contract` is by convention, from the root.
+    fn conventional_spec(&self, contract: &str) -> PathBuf {
+        plain(&self.spec).join(format!("{contract}.spec"))
+    }
+
+    /// The specification of `contract`, declared in `source` if that is known, from the root.
+    pub fn spec_of(&self, contract: &str, source: Option<&Path>) -> PathBuf {
+        self.entries
+            .iter()
+            .filter(|e| e.name == contract)
+            .filter(|e| match (&e.source, source) {
+                (Some(a), Some(b)) => self.source_name(&self.root, a).as_deref() == Some(b),
+                _ => true,
+            })
+            .find_map(|e| e.spec.as_deref().map(plain))
+            .unwrap_or_else(|| self.conventional_spec(contract))
+    }
+
+    /// The contracts the project declares.
+    pub fn declared(&self) -> Result<Vec<Declared>, String> {
+        sources::declared(&self.root, &self.src, &self.libs)
+    }
+
+    /// The source that `ratsol.toml` gives for `contract`, from the root, if it gives exactly one.
+    pub fn listed_source(&self, contract: &str) -> Option<PathBuf> {
+        let mut sources: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| e.name == contract)
+            .filter_map(|e| self.source_name(&self.root, e.source.as_deref()?))
+            .collect();
+        sources.dedup();
+        (sources.len() == 1).then(|| sources.remove(0))
+    }
+
+    /// The file that declares `contract`, one of `declared`; `how` says how to choose one of
+    /// several.
+    pub fn source_of(
+        &self,
+        contract: &str,
+        declared: &[Declared],
+        how: &str,
+    ) -> Result<PathBuf, String> {
+        let files: Vec<_> = declared.iter().filter(|d| d.name == contract).collect();
+        match files.as_slice() {
+            [one] => Ok(one.source.clone()),
+            [] => Err(format!("no contract {contract} in {}", self.src.display())),
+            several => {
+                let paths: Vec<_> = several
+                    .iter()
+                    .map(|d| d.source.display().to_string())
+                    .collect();
+                Err(format!(
+                    "several files declare a contract {contract} ({}): {how}",
+                    paths.join(", ")
+                ))
+            }
+        }
+    }
+
+    /// The contracts that have a specification at the conventional place, by name.
+    fn specified(&self) -> Result<Vec<String>, String> {
+        let dir = self.root.join(&self.spec);
+        let cannot = |e| format!("cannot read {}: {e}", dir.display());
+        let entries = match std::fs::read_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries.map_err(cannot)?,
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(cannot)?;
+            if entry.path().is_dir() {
+                continue;
+            }
+            if let Some(contract) = entry.file_name().to_string_lossy().strip_suffix(".spec") {
+                names.push(contract.to_string());
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    /// What to verify: the contracts `ratsol.toml` lists, in that order, or, if it lists none, every
+    /// contract with a specification at the conventional place, by name.
+    pub fn targets(&self, declared: &[Declared]) -> Result<Vec<Target>, String> {
+        let find = |name: &str| {
+            let how = format!("give its source in a [[contract]] entry of {FILE}");
+            self.source_of(name, declared, &how)
+        };
+        if self.entries.is_empty() {
+            let targets = self.specified()?.into_iter().map(|contract| Target {
+                source: find(&contract),
+                spec: self.conventional_spec(&contract),
+                contract,
+            });
+            return Ok(targets.collect());
+        }
+        let targets = self.entries.iter().map(|e| Target {
+            contract: e.name.clone(),
+            source: match &e.source {
+                None => find(&e.name),
+                Some(source) => self
+                    .source_name(&self.root, source)
+                    .ok_or_else(|| format!("{} is not in the project", source.display())),
+            },
+            spec: match &e.spec {
+                Some(spec) => plain(spec),
+                None => self.conventional_spec(&e.name),
+            },
+        });
+        Ok(targets.collect())
+    }
+
+    /// The contracts of `declared` that can be deployed, are not in `targets` and have no
+    /// specification at the conventional place. A target whose source is not known may be any
+    /// contract of its name.
+    pub fn unspecified<'a>(
+        &self,
+        declared: &'a [Declared],
+        targets: &[Target],
+    ) -> Vec<&'a Declared> {
+        declared
+            .iter()
+            .filter(|d| !d.is_abstract)
+            .filter(|d| {
+                !targets.iter().any(|t| {
+                    t.contract == d.name && t.source.as_ref().map_or(true, |s| *s == d.source)
+                })
+            })
+            .filter(|d| !self.root.join(self.conventional_spec(&d.name)).is_file())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const FOUNDRY: &str = "[profile.default]\nvia_ir = true\nevm_version = \"cancun\"\n";
+
+    /// A directory with `files`, each a path and a text.
+    fn dir(files: &[(&str, &str)]) -> TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        dir
+    }
+
+    fn read(dir: &TempDir) -> Result<Project, String> {
+        Project::read(dir.path(), None, None)
+    }
+
+    /// The targets of the project in `dir`, and the contracts without a specification.
+    fn plan(dir: &TempDir) -> (Vec<Target>, Vec<String>) {
+        let project = read(dir).unwrap();
+        let declared = project.declared().unwrap();
+        let targets = project.targets(&declared).unwrap();
+        let unspecified = project.unspecified(&declared, &targets);
+        let names = unspecified.iter().map(|d| d.name.clone()).collect();
+        (targets, names)
+    }
+
+    fn target(contract: &str, source: &str, spec: &str) -> Target {
+        Target {
+            contract: contract.into(),
+            source: Ok(source.into()),
+            spec: spec.into(),
+        }
+    }
+
+    #[test]
+    fn finds_the_nearest_root() {
+        let dir = dir(&[
+            ("foundry.toml", ""),
+            ("a/ratsol.toml", ""),
+            ("a/b/c", ""),
+            ("d/e", ""),
+        ]);
+        let root = |p: &str| find_root(&dir.path().join(p));
+        assert_eq!(root("a/b"), Some(dir.path().join("a")));
+        assert_eq!(root("d"), Some(dir.path().to_path_buf()));
+        assert_eq!(root(""), Some(dir.path().to_path_buf()));
+    }
+
+    #[test]
+    fn has_defaults_without_foundry_toml() {
+        let project = read(&dir(&[("ratsol.toml", "")])).unwrap();
+        assert_eq!(project.settings, Ok(Settings::default()));
+        assert_eq!(project.max_heartbeats, None);
+    }
+
+    #[test]
+    fn reads_both_files() {
+        let foundry = format!("{FOUNDRY}src = \"contracts\"\noptimizer = true\n");
+        let dir = dir(&[
+            ("foundry.toml", &foundry),
+            ("remappings.txt", "a/=lib/a/"),
+            (
+                "ratsol.toml",
+                "[project]\nspec = \"s\"\n[verify]\nmax_heartbeats = 7\n",
+            ),
+        ]);
+        let project = read(&dir).unwrap();
+        assert_eq!(project.src, Path::new("contracts"));
+        assert_eq!(project.spec_of("C", None), Path::new("s/C.spec"));
+        assert_eq!(project.max_heartbeats, Some(7));
+        let settings = project.settings.unwrap();
+        assert!(settings.optimizer);
+        assert_eq!(settings.remappings, ["a/=lib/a/"]);
+    }
+
+    #[test]
+    fn rejects_an_unknown_key() {
+        for text in [
+            "[verify]\nmax_heartbeat = 1",
+            "[prove]",
+            "[[contract]]\nspec = \"a\"",
+        ] {
+            let err = read(&dir(&[("ratsol.toml", text)])).unwrap_err();
+            assert!(err.starts_with("ratsol.toml: "), "{err}");
+        }
+    }
+
+    #[test]
+    fn keeps_a_rejected_setting_for_the_results() {
+        let project = read(&dir(&[("foundry.toml", "")])).unwrap();
+        assert!(project.settings.unwrap_err().contains("via_ir"));
+    }
+
+    #[test]
+    fn names_a_source_from_the_root() {
+        let project = Project::none(Path::new("/p"));
+        let name = |dir: &str, path: &str| project.source_name(Path::new(dir), Path::new(path));
+        assert_eq!(name("/p", "./src/C.sol"), Some("src/C.sol".into()));
+        assert_eq!(name("/p/src/a", "../C.sol"), Some("src/C.sol".into()));
+        assert_eq!(name("/p/src", "/p/src/C.sol"), Some("src/C.sol".into()));
+        assert_eq!(name("/p", "../q/C.sol"), None);
+    }
+
+    #[test]
+    fn verifies_what_has_a_specification() {
+        let dir = dir(&[
+            ("src/A.sol", "contract A {} abstract contract Base {}"),
+            ("src/more/B.sol", "contract B {} contract Free {}"),
+            ("src/D1.sol", "contract D {}"),
+            ("src/D2.sol", "contract D {}"),
+            ("spec/B.spec", ""),
+            ("spec/A.spec", ""),
+            ("spec/D.spec", ""),
+            ("spec/Gone.spec", ""),
+            ("spec/notes.md", ""),
+            ("spec/Free.spec/notes.md", ""),
+        ]);
+        let (targets, unspecified) = plan(&dir);
+        assert_eq!(targets[0], target("A", "src/A.sol", "spec/A.spec"));
+        assert_eq!(targets[1], target("B", "src/more/B.sol", "spec/B.spec"));
+        let err = targets[2].source.as_ref().unwrap_err();
+        assert!(
+            err.contains("(src/D1.sol, src/D2.sol): give its source"),
+            "{err}"
+        );
+        assert_eq!(targets[3].source, Err("no contract Gone in src".into()));
+        assert_eq!(targets.len(), 4);
+        assert_eq!(unspecified, ["Free"]);
+    }
+
+    #[test]
+    fn verifies_only_what_is_listed() {
+        let list = "[[contract]]\nname = \"D\"\nsource = \"./src/D2.sol\"\n\
+                    [[contract]]\nname = \"A\"\nspec = \"spec/a/A.spec\"\n";
+        let dir = dir(&[
+            ("ratsol.toml", list),
+            ("src/A.sol", "contract A {} contract Specified {}"),
+            ("src/D1.sol", "contract D {}"),
+            ("src/D2.sol", "contract D {}"),
+            ("spec/Specified.spec", ""),
+        ]);
+        let (targets, unspecified) = plan(&dir);
+        assert_eq!(
+            targets,
+            [
+                target("D", "src/D2.sol", "spec/D.spec"),
+                target("A", "src/A.sol", "spec/a/A.spec")
+            ]
+        );
+        let project = read(&dir).unwrap();
+        assert_eq!(project.listed_source("D"), Some("src/D2.sol".into()));
+        assert_eq!(project.listed_source("A"), None);
+        // the other D
+        assert_eq!(unspecified, ["D"]);
+        assert_eq!(project.spec_of("A", None), Path::new("spec/a/A.spec"));
+    }
+
+    #[test]
+    fn a_listed_contract_is_not_reported_as_unspecified() {
+        let (targets, unspecified) = plan(&dir(&[
+            (
+                "ratsol.toml",
+                "[[contract]]\nname = \"D\"\nspec = \"d.spec\"\n",
+            ),
+            ("src/D1.sol", "contract D {}"),
+            ("src/D2.sol", "contract D {}"),
+        ]));
+        assert!(targets[0].source.is_err());
+        assert_eq!(unspecified, Vec::<String>::new());
+    }
+
+    #[test]
+    fn names_a_listed_source_from_the_root() {
+        let dir = dir(&[("src/A.sol", "contract A {}")]);
+        let sources = |source: &str| {
+            let list = format!("[[contract]]\nname = \"A\"\nsource = \"{source}\"\n");
+            std::fs::write(dir.path().join(FILE), list).unwrap();
+            plan(&dir).0.remove(0).source
+        };
+        let absolute = dir.path().join("src/A.sol");
+        for source in [
+            "src/A.sol",
+            "./src/../src/A.sol",
+            absolute.to_str().unwrap(),
+        ] {
+            assert_eq!(sources(source), Ok("src/A.sol".into()), "{source}");
+        }
+        assert_eq!(
+            sources("../A.sol"),
+            Err("../A.sol is not in the project".into())
+        );
+    }
+
+    #[test]
+    fn a_project_without_specifications_has_no_targets() {
+        let (targets, unspecified) =
+            plan(&dir(&[("ratsol.toml", ""), ("src/A.sol", "contract A {}")]));
+        assert_eq!(targets, []);
+        assert_eq!(unspecified, ["A"]);
+    }
+}

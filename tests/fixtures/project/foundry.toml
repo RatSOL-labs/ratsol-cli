@@ -1,0 +1,11 @@
+[profile.default]
+src = "src"
+libs = ["lib"]
+solc_version = "0.8.39"
+evm_version = "cancun"
+via_ir = true
+optimizer = true
+optimizer_runs = 1000
+
+[profile.legacy]
+via_ir = false

@@ -1,25 +1,13 @@
 //! `ratsol spec new`: a skeleton specification for a contract.
 //!
-//! The Lean core writes the text, from solc's output for the contract. This module finds the
-//! contract's source file and writes the text to `spec/<Contract>.spec`, never over a file that is
-//! there.
+//! The Lean core writes the text, from solc's output for the contract. This module writes it
+//! to the specification's file, never over one that is there.
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Deserialize;
-
-/// Where contracts are looked for, from the working directory.
-pub const SOURCE_DIR: &str = "src";
-
-/// The directory of the specifications, from the working directory.
-const SPEC_DIR: &str = "spec";
-
-/// The file the skeleton for `contract` is written to.
-pub fn spec_path(contract: &str) -> PathBuf {
-    Path::new(SPEC_DIR).join(format!("{contract}.spec"))
-}
 
 /// Why `path` is not written when it is there.
 fn exists(path: &Path) -> String {
@@ -34,43 +22,6 @@ pub fn check_free(path: &Path) -> Result<(), String> {
     match path.symlink_metadata() {
         Ok(_) => Err(exists(path)),
         Err(_) => Ok(()),
-    }
-}
-
-/// The files named `name` in `dir` and the directories in it. Links to directories are not followed.
-fn files_named(dir: &Path, name: &str, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            files_named(&entry.path(), name, found)?;
-        } else if entry.file_name() == name {
-            found.push(entry.path());
-        }
-    }
-    Ok(())
-}
-
-/// The source file of `contract`: the only `<contract>.sol` in `dir` and the directories in it.
-pub fn find_source(dir: &Path, contract: &str) -> Result<PathBuf, String> {
-    let name = format!("{contract}.sol");
-    let mut found = Vec::new();
-    files_named(dir, &name, &mut found)
-        .map_err(|e| format!("cannot look for {name} in {}: {e}", dir.display()))?;
-    found.sort();
-    match found.as_slice() {
-        [path] => Ok(path.clone()),
-        [] => Err(format!(
-            "no {name} in {}: pass the file that holds {contract} with --source",
-            dir.display()
-        )),
-        several => {
-            let paths: Vec<_> = several.iter().map(|p| p.display().to_string()).collect();
-            Err(format!(
-                "several files are named {name} ({}): pass the one that holds {contract} with \
-                 --source",
-                paths.join(", ")
-            ))
-        }
     }
 }
 
@@ -124,27 +75,6 @@ pub fn write_new(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn finds_the_only_file_of_that_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let sub = dir.path().join("a");
-        std::fs::create_dir(&sub).unwrap();
-        std::fs::write(sub.join("C.sol"), "").unwrap();
-        std::fs::write(dir.path().join("CC.sol"), "").unwrap();
-        assert_eq!(find_source(dir.path(), "C"), Ok(sub.join("C.sol")));
-
-        let err = find_source(dir.path(), "D").unwrap_err();
-        assert!(err.starts_with("no D.sol in "), "{err}");
-        assert!(err.contains("--source"), "{err}");
-
-        std::fs::write(dir.path().join("C.sol"), "").unwrap();
-        let err = find_source(dir.path(), "C").unwrap_err();
-        assert!(err.starts_with("several files are named C.sol"), "{err}");
-
-        let err = find_source(&dir.path().join("none"), "C").unwrap_err();
-        assert!(err.starts_with("cannot look for C.sol"), "{err}");
-    }
 
     #[test]
     fn never_overwrites() {

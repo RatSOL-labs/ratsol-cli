@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/RatSOL-labs/ratsol-cli/blob/main/schema/project-result.v1.schema.json",
+  "title": "The results of ratsol verify for a project, version 1",
+  "description": "What `ratsol verify --json` prints without a source file.",
+  "type": "object",
+  "required": ["schemaVersion", "ratsol", "ok", "summary", "results", "unspecified"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "ratsol": {
+      "type": "object",
+      "required": ["version", "core"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "type": "string", "description": "The version of the ratsol command." },
+        "core": {
+          "type": ["string", "null"],
+          "description": "The git commit of the Lean core that wrote the results; null if it is not known, as when no core was found."
+        }
+      }
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "Whether there is a result and every one is PROVED: true exactly when the exit code is 0."
+    },
+    "summary": {
+      "type": "object",
+      "description": "The number of results with each status.",
+      "required": ["PROVED", "DISPROVED", "UNKNOWN", "UNSUPPORTED", "ERROR"],
+      "additionalProperties": false,
+      "properties": {
+        "PROVED": { "$ref": "#/$defs/count" },
+        "DISPROVED": { "$ref": "#/$defs/count" },
+        "UNKNOWN": { "$ref": "#/$defs/count" },
+        "UNSUPPORTED": { "$ref": "#/$defs/count" },
+        "ERROR": { "$ref": "#/$defs/count" }
+      }
+    },
+    "results": {
+      "type": "array",
+      "description": "One result per contract: in the order ratsol.toml lists them, or else by name. Each follows schema/verify-result.v1.schema.json in ratsol-lean. The contract is null if no source file declares the one a specification is for.",
+      "items": { "type": "object" }
+    },
+    "unspecified": {
+      "type": "array",
+      "description": "The contracts of the project that were not verified because they have no specification. They do not change ok.",
+      "items": {
+        "type": "object",
+        "required": ["source", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "source": { "type": "string" },
+          "name": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 }
+  }
+}

@@ -1,0 +1,218 @@
+//! `ratsol verify` without a source file, end to end, on the project in `tests/fixtures/project`.
+//!
+//! The tests that are ignored by default need solc 0.8.39 (solc-select's copy, or `RATSOL_SOLC`) and
+//! a ratsol-lean checkout built with `ratsol setup --lean-dir` (`RATSOL_LEAN_DIR`, or
+//! `../ratsol-lean`). The one proof they run is of a small contract.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+fn manifest_dir() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn lean_dir() -> PathBuf {
+    std::env::var_os("RATSOL_LEAN_DIR").map_or_else(
+        || manifest_dir().parent().unwrap().join("ratsol-lean"),
+        PathBuf::from,
+    )
+}
+
+/// `ratsol verify` with `args` in `cwd`, without anything that `ratsol setup` installed.
+fn verify(cwd: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ratsol"));
+    command
+        .arg("verify")
+        .args(args)
+        .current_dir(cwd)
+        .env("RATSOL_LEAN_DIR", lean_dir())
+        .env(
+            "RATSOL_HOME",
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-home"),
+        )
+        .env_remove("RATSOL_CVC5")
+        .env_remove("FOUNDRY_PROFILE");
+    command
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+/// A copy of the fixture project, in a directory that no other project is around.
+fn project() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(
+        &manifest_dir()
+            .join("tests")
+            .join("fixtures")
+            .join("project"),
+        dir.path(),
+    );
+    dir
+}
+
+/// What `out` holds as JSON, checked against the project's schema and, for each result, the core's.
+fn results(out: &Output) -> Value {
+    let read = |path: PathBuf| -> Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    let json: Value = serde_json::from_slice(&out.stdout).expect("the output is JSON");
+    let schema = manifest_dir().join("schema/project-result.v1.schema.json");
+    jsonschema::validate(&read(schema), &json).unwrap();
+    let schema = read(lean_dir().join("schema/verify-result.v1.schema.json"));
+    for result in json["results"].as_array().unwrap() {
+        jsonschema::validate(&schema, result).unwrap();
+    }
+    json
+}
+
+#[test]
+fn needs_a_project_or_a_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = verify(dir.path(), &[]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no foundry.toml or ratsol.toml"));
+}
+
+#[test]
+fn a_project_without_specifications_does_not_pass() {
+    let dir = project();
+    std::fs::remove_dir_all(dir.path().join("spec")).unwrap();
+    let out = verify(dir.path(), &[]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("  Best (src/Best.sol)\n"), "{text}");
+}
+
+#[test]
+fn a_missing_file_is_named() {
+    let dir = project();
+    std::fs::remove_file(dir.path().join("spec/Store.spec")).unwrap();
+    for (source, says) in [
+        ("src/Gone.sol", "cannot read src/Gone.sol"),
+        (
+            "src/Store.sol",
+            "Store has no specification at spec/Store.spec",
+        ),
+    ] {
+        let out = verify(dir.path(), &[source]).output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains(says), "{text}");
+    }
+}
+
+#[test]
+fn a_misspelled_setting_is_an_error() {
+    let dir = project();
+    let config = dir.path().join("ratsol.toml");
+    std::fs::write(config, "[verify]\nmax_heartbeat = 1\n").unwrap();
+    let out = verify(dir.path(), &[]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("unknown field `max_heartbeat`"), "{err}");
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn every_specified_contract_has_a_result() {
+    let dir = project();
+    let spec = dir.path().join("spec").join("Gone.spec");
+    std::fs::write(spec, "spec Gone {\n}\n").unwrap();
+    // from a directory inside the project
+    let out = verify(&dir.path().join("src"), &["--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let json = results(&out);
+    assert_eq!(json["ok"], false);
+    assert_eq!(
+        json["summary"],
+        json!({ "PROVED": 1, "DISPROVED": 0, "UNKNOWN": 0, "UNSUPPORTED": 1, "ERROR": 1 })
+    );
+    let [best, gone, store] = json["results"].as_array().unwrap().as_slice() else {
+        panic!("not three results: {json:#}")
+    };
+    assert_eq!(best["status"], "PROVED", "{best:#}");
+    // sources are named from the root, and compiled with the settings of foundry.toml
+    assert_eq!(
+        best["contract"],
+        json!({ "source": "src/Best.sol", "name": "Best" })
+    );
+    assert_eq!(
+        best["compiler"]["optimizer"],
+        json!({ "enabled": true, "runs": 1000 })
+    );
+    assert_eq!(gone["contract"], Value::Null);
+    assert_eq!(gone["reason"], "spec/Gone.spec: no contract Gone in src");
+    assert_eq!(store["status"], "UNSUPPORTED", "{store:#}");
+    assert_eq!(
+        json["unspecified"],
+        json!([{ "source": "src/Store.sol", "name": "Free" }])
+    );
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn reports_only_the_listed_contracts() {
+    let dir = project();
+    let config = dir.path().join("ratsol.toml");
+    std::fs::write(config, "[[contract]]\nname = \"Store\"\n").unwrap();
+    let out = verify(dir.path(), &[]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = "Store (src/Store.sol) against spec/Store.spec: UNSUPPORTED\n";
+    assert!(text.starts_with(first), "{text}");
+    let last = "\n\n1 contract: 1 UNSUPPORTED\n\nNot verified, without a specification:\n  \
+                Free (src/Store.sol)\n";
+    assert!(text.ends_with(last), "{text}");
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn a_rejected_setting_is_named_in_every_result() {
+    let dir = project();
+    let out = verify(dir.path(), &["--json"])
+        .env("FOUNDRY_PROFILE", "legacy")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let json = results(&out);
+    for (result, name) in json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["Best", "Store"])
+    {
+        assert_eq!(result["status"], "ERROR");
+        assert_eq!(result["contract"]["name"], name);
+        let reason = result["reason"].as_str().unwrap();
+        assert!(reason.contains("sets via_ir = false"), "{reason}");
+    }
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn one_contract_is_compiled_as_in_the_project() {
+    // Store is UNSUPPORTED only after it was compiled, which takes its import
+    let dir = project();
+    let out = verify(dir.path(), &["src/Store.sol", "--json"])
+        .output()
+        .unwrap();
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["status"], "UNSUPPORTED", "{json:#}");
+    assert_eq!(json["compiler"]["optimizer"]["runs"], 1000);
+}
