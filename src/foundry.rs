@@ -1,0 +1,324 @@
+//! `foundry.toml`: the settings a project shares with Foundry.
+//!
+//! The Yul that is proved must be the Yul the project's build produces, so the contract is compiled
+//! with the settings `forge build` uses. A setting that ratsol cannot follow is an error that names
+//! it, never ignored.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use toml::{Table, Value};
+
+use crate::solc::{self, Settings};
+
+/// The file's name.
+pub const FILE: &str = "foundry.toml";
+
+/// Settings that change the Yul solc produces, and that ratsol does not pass to it.
+const NOT_FOLLOWED: [&str; 5] = [
+    "extends",
+    "optimizer_details",
+    "revert_strings",
+    "via_ssa_cfg",
+    "compilation_restrictions",
+];
+
+/// A profile of a `foundry.toml`.
+#[derive(Debug)]
+pub struct Profile(Table);
+
+impl Profile {
+    /// The profile Foundry uses: `[profile.default]`, with what `[profile.<name>]` sets in place of
+    /// the default's. As for Foundry, a name that has no profile is the default one, and a key may
+    /// be written with hyphens.
+    pub fn read(text: &str, name: Option<&str>) -> Result<Profile, String> {
+        let file: Table = text.parse().map_err(|e| format!("{FILE}: {e}"))?;
+        let mut merged = Table::new();
+        for name in ["default", name.unwrap_or("default")] {
+            let profile = file.get("profile").and_then(|profiles| profiles.get(name));
+            for (key, value) in profile.and_then(Value::as_table).into_iter().flatten() {
+                merged.insert(key.replace('-', "_"), value.clone());
+            }
+        }
+        Ok(Profile(merged))
+    }
+
+    /// The value of `key`, if it is set, as `read` reads it; `what` says what it must be.
+    fn get<'a, T>(
+        &'a self,
+        key: &str,
+        what: &str,
+        read: impl Fn(&'a Value) -> Option<T>,
+    ) -> Result<Option<T>, String> {
+        self.0
+            .get(key)
+            .map(|v| read(v).ok_or_else(|| format!("{FILE}: {key} is not {what}")))
+            .transpose()
+    }
+
+    fn strings(&self, key: &str) -> Result<Option<Vec<String>>, String> {
+        self.get(key, "a list of strings", |v| {
+            v.as_array()?
+                .iter()
+                .map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
+    }
+
+    /// Where the contracts are, from the project's root.
+    pub fn src(&self) -> Result<Option<PathBuf>, String> {
+        Ok(self
+            .get("src", "a string", Value::as_str)?
+            .map(PathBuf::from))
+    }
+
+    /// The directories of the libraries, from the project's root.
+    pub fn libs(&self) -> Result<Vec<PathBuf>, String> {
+        let libs = self.strings("libs")?;
+        Ok(libs.map_or_else(
+            || vec!["lib".into()],
+            |libs| libs.into_iter().map(PathBuf::from).collect(),
+        ))
+    }
+
+    /// Checks the settings ratsol pins, which `forge build` must use too.
+    fn check_pinned(&self) -> Result<(), String> {
+        // Foundry takes `solc` over `solc_version`
+        for key in ["solc", "solc_version"] {
+            if let Some(version) = self.get(key, "a string", Value::as_str)? {
+                if version.strip_prefix('=').unwrap_or(version) != solc::VERSION {
+                    return Err(format!(
+                        "{FILE} sets {key} = \"{version}\"; ratsol verify needs \"{}\"",
+                        solc::VERSION
+                    ));
+                }
+                break;
+            }
+        }
+        match self.get("via_ir", "a boolean", Value::as_bool)? {
+            Some(true) => {}
+            set => {
+                return Err(format!(
+                    "{FILE} {}; ratsol verify needs via_ir = true, since it proves properties of \
+                     the Yul solc produces",
+                    if set.is_some() {
+                        "sets via_ir = false"
+                    } else {
+                        "does not set via_ir"
+                    }
+                ));
+            }
+        }
+        match self.get("evm_version", "a string", Value::as_str)? {
+            Some(version) if version.eq_ignore_ascii_case("cancun") => Ok(()),
+            set => Err(format!(
+                "{FILE} {}; ratsol verify needs evm_version = \"cancun\", the version its \
+                 semantics models",
+                set.map_or("does not set evm_version".to_string(), |v| {
+                    format!("sets evm_version = \"{v}\"")
+                })
+            )),
+        }
+    }
+
+    /// Fails if a setting in `NOT_FOLLOWED` is set to something other than what it is without it.
+    fn check_followed(&self) -> Result<(), String> {
+        let has_effect = |value: &Value| match value {
+            Value::Boolean(on) => *on,
+            Value::Array(a) => !a.is_empty(),
+            Value::Table(t) => !t.is_empty(),
+            Value::String(s) => s != "default",
+            _ => true,
+        };
+        match NOT_FOLLOWED
+            .iter()
+            .find(|key| self.0.get(**key).is_some_and(has_effect))
+        {
+            None => Ok(()),
+            Some(key) => Err(format!(
+                "{FILE} sets {key}, which ratsol verify does not support"
+            )),
+        }
+    }
+
+    /// The optimizer and its runs. Foundry turns it on if only the runs are set, unless they are 0,
+    /// and leaves it off if neither is.
+    fn optimizer(&self) -> Result<(bool, u64), String> {
+        let on = self.get("optimizer", "a boolean", Value::as_bool)?;
+        let runs = self.get("optimizer_runs", "a number of runs", |v| {
+            u64::try_from(v.as_integer()?).ok()
+        })?;
+        Ok((
+            on.unwrap_or(runs.is_some_and(|n| n > 0)),
+            runs.unwrap_or(200),
+        ))
+    }
+
+    /// The settings to compile the project in `root` with, or the one ratsol cannot follow.
+    pub fn settings(&self, root: &Path, remappings: Vec<String>) -> Result<Settings, String> {
+        self.check_followed()?;
+        self.check_pinned()?;
+        let (optimizer, optimizer_runs) = self.optimizer()?;
+        let mut allowed = Vec::new();
+        for lib in self.libs()? {
+            let lib = root.join(lib);
+            // solc compares paths with their links resolved
+            allowed.push(std::fs::canonicalize(&lib).unwrap_or(lib));
+        }
+        Ok(Settings {
+            optimizer,
+            optimizer_runs,
+            remappings,
+            allowed,
+        })
+    }
+
+    /// The remappings the project writes itself: those of `remappings.txt`, given as `file`, then
+    /// those of the profile. As for Foundry, the first one for a prefix counts.
+    pub fn written_remappings(&self, file: &str) -> Result<Vec<String>, String> {
+        let mut all: Vec<String> = Vec::new();
+        let prefix = |r: &str| {
+            r.split('=')
+                .next()
+                .map(|p| p.trim_end_matches('/').to_string())
+        };
+        let lines = file.lines().map(str::trim).filter(|l| l.contains('='));
+        for r in lines
+            .map(str::to_string)
+            .chain(self.strings("remappings")?.unwrap_or_default())
+        {
+            if all.iter().all(|a| prefix(a) != prefix(&r)) {
+                all.push(r);
+            }
+        }
+        Ok(all)
+    }
+}
+
+/// The remappings `forge build` uses in `root`, those it infers from the libraries included.
+pub fn forge_remappings(forge: &Path, root: &Path) -> Result<Vec<String>, String> {
+    let out = Command::new(forge)
+        .arg("remappings")
+        .current_dir(root)
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", forge.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "forge remappings failed ({}):\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.contains('='))
+        .map(str::to_string)
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PINNED: &str = "[profile.default]\nvia_ir = true\nevm_version = \"cancun\"\n";
+
+    fn settings(text: &str) -> Result<Settings, String> {
+        Profile::read(text, None)?.settings(Path::new("/p"), vec![])
+    }
+
+    #[test]
+    fn merges_the_chosen_profile() {
+        let text = "[profile.default]\nsrc = \"a\"\noptimizer_runs = 1\n\
+                    [profile.ci]\noptimizer-runs = 2\n";
+        let read = |name| {
+            let p = Profile::read(text, name).unwrap();
+            (p.src().unwrap(), p.optimizer().unwrap())
+        };
+        assert_eq!(read(None), (Some("a".into()), (true, 1)));
+        assert_eq!(read(Some("ci")), (Some("a".into()), (true, 2)));
+        assert_eq!(read(Some("other")), read(None));
+    }
+
+    #[test]
+    fn follows_foundry_on_the_optimizer() {
+        let optimizer = |lines: &str| {
+            let s = settings(&format!("{PINNED}{lines}")).unwrap();
+            (s.optimizer, s.optimizer_runs)
+        };
+        assert_eq!(optimizer(""), (false, 200));
+        assert_eq!(optimizer("optimizer = true"), (true, 200));
+        assert_eq!(optimizer("optimizer_runs = 5"), (true, 5));
+        assert_eq!(optimizer("optimizer_runs = 0"), (false, 0));
+        assert_eq!(
+            optimizer("optimizer = false\noptimizer_runs = 5"),
+            (false, 5)
+        );
+    }
+
+    #[test]
+    fn names_the_setting_it_rejects() {
+        for (text, says) in [
+            ("", "does not set via_ir"),
+            ("via_ir = false", "sets via_ir = false"),
+            ("via_ir = \"yes\"", "via_ir is not a boolean"),
+            ("via_ir = true", "does not set evm_version"),
+            (
+                "via_ir = true\nevm_version = \"osaka\"",
+                "sets evm_version = \"osaka\"",
+            ),
+            (
+                "solc_version = \"0.8.26\"",
+                "sets solc_version = \"0.8.26\"",
+            ),
+            ("solc = \"/bin/solc\"", "sets solc = \"/bin/solc\""),
+            (
+                "optimizer_details = { yul = false }",
+                "sets optimizer_details",
+            ),
+            ("revert_strings = \"strip\"", "sets revert_strings"),
+            ("extends = \"base.toml\"", "sets extends"),
+        ] {
+            let err = settings(&format!("[profile.default]\n{text}")).unwrap_err();
+            assert!(err.contains(says), "{text}: {err}");
+        }
+        assert!(
+            Profile::read("[profile", None)
+                .unwrap_err()
+                .starts_with("foundry.toml: ")
+        );
+    }
+
+    #[test]
+    fn accepts_what_changes_nothing() {
+        for line in [
+            "solc_version = \"0.8.39\"",
+            "solc = \"=0.8.39\"",
+            // Foundry takes `solc`
+            "solc = \"0.8.39\"\nsolc_version = \"0.8.26\"",
+            "revert_strings = \"default\"",
+            "compilation_restrictions = []",
+        ] {
+            assert!(settings(&format!("{PINNED}{line}")).is_ok(), "{line}");
+        }
+    }
+
+    #[test]
+    fn allows_the_libraries() {
+        assert_eq!(settings(PINNED).unwrap().allowed, [Path::new("/p/lib")]);
+        let s = settings(&format!("{PINNED}libs = [\"a\", \"../b\"]")).unwrap();
+        assert_eq!(s.allowed, [Path::new("/p/a"), Path::new("/p/../b")]);
+    }
+
+    #[test]
+    fn prefers_remappings_txt() {
+        let p = Profile::read(
+            "[profile.default]\nremappings = [\"a/=u/\", \"b/=v/\"]",
+            None,
+        );
+        assert_eq!(
+            p.unwrap().written_remappings("a/=t/\n\n  c=w \n").unwrap(),
+            ["a/=t/", "c=w", "b/=v/"]
+        );
+    }
+}

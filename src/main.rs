@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 
 mod cvc5;
 mod doctor;
+mod foundry;
 mod install;
 mod lean;
 mod lean_core;
