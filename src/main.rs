@@ -262,6 +262,7 @@ fn verify(args: &VerifyArgs) -> ExitCode {
         },
     };
     if result.status == Status::Unknown
+        && result.has_open_goals()
         && let Some(why) = no_search
     {
         eprintln!("no counterexample was looked for: {why}");

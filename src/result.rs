@@ -214,6 +214,12 @@ impl VerifyResult {
         }
     }
 
+    /// Whether a function has a goal left open, which the core can look for a counterexample to.
+    /// It looks for none to the deployment's.
+    pub fn has_open_goals(&self) -> bool {
+        self.functions.iter().any(|f| !f.open.is_empty())
+    }
+
     /// Reads the core's result.
     pub fn parse(text: &str) -> Result<Self, String> {
         let result: VerifyResult = serde_json::from_str(text)
@@ -361,6 +367,22 @@ mod tests {
         assert_eq!(d.error.as_deref(), Some("a string"));
         // a result from before the deployment was reported reads as having none
         assert_eq!(fixture("owner-proved.json").deployment, None);
+    }
+
+    #[test]
+    fn only_functions_have_goals_to_search() {
+        assert!(fixture("owner-buggy-unknown.json").has_open_goals());
+        let mut r = fixture("owner-proved.json");
+        r.deployment = Some(Deployment {
+            status: ProofStatus::Open,
+            open: vec![OpenPart {
+                requirement: "a deployment must end".into(),
+                goals: vec!["⊢ False".into()],
+            }],
+            error: None,
+            theorem: None,
+        });
+        assert!(!r.has_open_goals());
     }
 
     #[test]
