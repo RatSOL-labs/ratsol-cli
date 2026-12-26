@@ -162,6 +162,7 @@ impl Profile {
         let mut allowed = Vec::new();
         for lib in self.libs()? {
             let lib = root.join(lib);
+            allowed.extend(links_in(&lib));
             // solc compares paths with their links resolved
             allowed.push(std::fs::canonicalize(&lib).unwrap_or(lib));
         }
@@ -193,6 +194,22 @@ impl Profile {
         }
         Ok(all)
     }
+}
+
+/// Where the links in the library directory `dir` lead, those in a scope of npm's (`@name`)
+/// included.
+fn links_in(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_symlink() {
+            found.extend(std::fs::canonicalize(&path));
+        } else if entry.file_name().to_string_lossy().starts_with('@') {
+            found.extend(links_in(&path));
+        }
+    }
+    found.sort();
+    found
 }
 
 /// The remappings `forge build` uses in `root`, those it infers from the libraries included.
@@ -308,6 +325,26 @@ mod tests {
         assert_eq!(settings(PINNED).unwrap().allowed, [Path::new("/p/lib")]);
         let s = settings(&format!("{PINNED}libs = [\"a\", \"../b\"]")).unwrap();
         assert_eq!(s.allowed, [Path::new("/p/a"), Path::new("/p/../b")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn allows_the_libraries_that_are_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        for d in ["a", "b", "p/lib/@scope", "p/lib/plain"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let link = |to: &str, at: &str| {
+            std::os::unix::fs::symlink(root.join(to), root.join(at)).unwrap();
+        };
+        link("a", "p/lib/a");
+        link("b", "p/lib/@scope/b");
+        link("none", "p/lib/broken");
+        let profile = Profile::read(PINNED, None).unwrap();
+        let mut allowed = profile.settings(&root.join("p"), vec![]).unwrap().allowed;
+        allowed.sort();
+        assert_eq!(allowed, ["a", "b", "p/lib"].map(|d| root.join(d)));
     }
 
     #[test]
