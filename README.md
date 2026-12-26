@@ -16,10 +16,12 @@ Ratsol aims to give Solidity smart contracts, including contracts written by AI,
 ## Installation
 
 ```bash
-cargo install --locked --git https://github.com/RatSOL-labs/ratsol-cli ratsol
+cargo install --locked --git https://github.com/RatSOL-labs/ratsol-cli --tag v0.1.0 ratsol
 ratsol setup
 ratsol doctor
 ```
+
+`--tag` names the release to install. Without it, `cargo` installs the latest state of `main`, which is not a release. [CHANGELOG.md](CHANGELOG.md) says what is in each one.
 
 `ratsol setup` installs the rest into `~/.ratsol`, or `$RATSOL_HOME` if it is set:
 
@@ -29,7 +31,7 @@ ratsol doctor
 | `solc/0.8.39/solc` | The official `solc` 0.8.39 binary, from [binaries.soliditylang.org](https://binaries.soliditylang.org) |
 | `bin/cvc5` | The official `cvc5` binary, from the static release of [cvc5 1.5.0](https://github.com/cvc5/cvc5/releases/tag/cvc5-1.5.0) |
 
-Both binaries are checked by a SHA-256 that is part of the command, before they are run or put in place. Running `ratsol setup` again redoes only what is missing or wrong. After an upgrade of the command, run it again: `ratsol verify` does not use a core made for another version.
+Both binaries are checked by a SHA-256 that is part of the command, before they are run or put in place. Running `ratsol setup` again redoes only what is missing or wrong. To upgrade, run `cargo install` with the tag of the new release, then `ratsol setup` again: `ratsol verify` does not use a core made for another version.
 
 `ratsol doctor` prints each dependency with its path, its version and whether it is right, and exits with 1 if one is missing or wrong. Foundry's `forge` is listed too, but is optional. It looks where `ratsol verify` looks, so it also checks the copies that `$RATSOL_LEAN_DIR`, `$RATSOL_SOLC` and `$RATSOL_CVC5` name.
 
