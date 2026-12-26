@@ -226,8 +226,11 @@ impl Project {
         };
         let mut names = Vec::new();
         for entry in entries {
-            let name = entry.map_err(cannot)?.file_name();
-            if let Some(contract) = name.to_string_lossy().strip_suffix(".spec") {
+            let entry = entry.map_err(cannot)?;
+            if entry.path().is_dir() {
+                continue;
+            }
+            if let Some(contract) = entry.file_name().to_string_lossy().strip_suffix(".spec") {
                 names.push(contract.to_string());
             }
         }
@@ -267,7 +270,8 @@ impl Project {
     }
 
     /// The contracts of `declared` that can be deployed, are not in `targets` and have no
-    /// specification at the conventional place.
+    /// specification at the conventional place. A target whose source is not known may be any
+    /// contract of its name.
     pub fn unspecified<'a>(
         &self,
         declared: &'a [Declared],
@@ -277,9 +281,9 @@ impl Project {
             .iter()
             .filter(|d| !d.is_abstract)
             .filter(|d| {
-                !targets
-                    .iter()
-                    .any(|t| t.contract == d.name && t.source.as_ref() == Ok(&d.source))
+                !targets.iter().any(|t| {
+                    t.contract == d.name && t.source.as_ref().map_or(true, |s| *s == d.source)
+                })
             })
             .filter(|d| !self.root.join(self.conventional_spec(&d.name)).is_file())
             .collect()
@@ -408,6 +412,7 @@ mod tests {
             ("spec/D.spec", ""),
             ("spec/Gone.spec", ""),
             ("spec/notes.md", ""),
+            ("spec/Free.spec/notes.md", ""),
         ]);
         let (targets, unspecified) = plan(&dir);
         assert_eq!(targets[0], target("A", "src/A.sol", "spec/A.spec"));
@@ -445,6 +450,20 @@ mod tests {
         assert_eq!(unspecified, ["D"]);
         let project = read(&dir).unwrap();
         assert_eq!(project.spec_of("A", None), Path::new("spec/a/A.spec"));
+    }
+
+    #[test]
+    fn a_listed_contract_is_not_reported_as_unspecified() {
+        let (targets, unspecified) = plan(&dir(&[
+            (
+                "ratsol.toml",
+                "[[contract]]\nname = \"D\"\nspec = \"d.spec\"\n",
+            ),
+            ("src/D1.sol", "contract D {}"),
+            ("src/D2.sol", "contract D {}"),
+        ]));
+        assert!(targets[0].source.is_err());
+        assert_eq!(unspecified, Vec::<String>::new());
     }
 
     #[test]
