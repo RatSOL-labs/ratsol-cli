@@ -564,6 +564,18 @@ fn every_mutant_is_disproved() {
             // a loss that does not fit in an int256
             "reverts_if holds, but the call did not revert",
         ),
+        (
+            "ERC20KeepsAllowance",
+            "ERC20",
+            "transferFrom(address,address,uint256)",
+            "reverts_if does not hold and the call returned, but ensures does not hold",
+        ),
+        (
+            "ERC20UncheckedAllowance",
+            "ERC20",
+            "transferFrom(address,address,uint256)",
+            "reverts_if holds, but the call did not revert",
+        ),
     ];
     let dir = tempfile::tempdir().unwrap();
     let cvc5 = cvc5();
