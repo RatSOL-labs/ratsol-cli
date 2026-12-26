@@ -179,7 +179,7 @@ impl Project {
             .iter()
             .filter(|e| e.name == contract)
             .filter(|e| match (&e.source, source) {
-                (Some(a), Some(b)) => plain(a) == plain(b),
+                (Some(a), Some(b)) => self.source_name(&self.root, a).as_deref() == Some(b),
                 _ => true,
             })
             .find_map(|e| e.spec.as_deref().map(plain))
@@ -252,10 +252,12 @@ impl Project {
         }
         let targets = self.entries.iter().map(|e| Target {
             contract: e.name.clone(),
-            source: e
-                .source
-                .as_deref()
-                .map_or_else(|| find(&e.name), |s| Ok(plain(s))),
+            source: match &e.source {
+                None => find(&e.name),
+                Some(source) => self
+                    .source_name(&self.root, source)
+                    .ok_or_else(|| format!("{} is not in the project", source.display())),
+            },
             spec: match &e.spec {
                 Some(spec) => plain(spec),
                 None => self.conventional_spec(&e.name),
@@ -443,6 +445,28 @@ mod tests {
         assert_eq!(unspecified, ["D"]);
         let project = read(&dir).unwrap();
         assert_eq!(project.spec_of("A", None), Path::new("spec/a/A.spec"));
+    }
+
+    #[test]
+    fn names_a_listed_source_from_the_root() {
+        let dir = dir(&[("src/A.sol", "contract A {}")]);
+        let sources = |source: &str| {
+            let list = format!("[[contract]]\nname = \"A\"\nsource = \"{source}\"\n");
+            std::fs::write(dir.path().join(FILE), list).unwrap();
+            plan(&dir).0.remove(0).source
+        };
+        let absolute = dir.path().join("src/A.sol");
+        for source in [
+            "src/A.sol",
+            "./src/../src/A.sol",
+            absolute.to_str().unwrap(),
+        ] {
+            assert_eq!(sources(source), Ok("src/A.sol".into()), "{source}");
+        }
+        assert_eq!(
+            sources("../A.sol"),
+            Err("../A.sol is not in the project".into())
+        );
     }
 
     #[test]
