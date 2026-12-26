@@ -645,7 +645,7 @@ fn every_example_with_an_invariant_is_proved() {
 #[test]
 #[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
 fn erc20_is_proved() {
-    // with the default heartbeat limit; no invariant, so nothing is said about the deployment
+    // with the default heartbeat limit
     let (code, r) = verify_json(
         &examples_dir(),
         &["src/ERC20.sol", "--spec", "spec/ERC20.spec"],
@@ -656,6 +656,12 @@ fn erc20_is_proved() {
     let functions = r["functions"].as_array().unwrap();
     assert_eq!(functions.len(), 6, "{r:#}");
     assert!(functions.iter().all(|f| f["status"] == "proved"), "{r:#}");
+    assert_eq!(
+        r["theorem"]["axioms"],
+        serde_json::json!(["propext", "Classical.choice", "Quot.sound"])
+    );
+    // no invariant, so there is nothing to prove about the deployment
+    assert_eq!(r["deployment"], Value::Null, "{r:#}");
 }
 
 /// Interval.spec for `contract`, one of the contracts in Interval.sol, and the result of
