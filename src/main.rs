@@ -12,6 +12,7 @@ mod install;
 mod lean;
 mod lean_core;
 mod paths;
+mod project;
 mod report;
 mod result;
 mod setup;
