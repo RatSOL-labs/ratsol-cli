@@ -780,6 +780,22 @@ fn a_nested_mapping_mutant_is_disproved() {
     assert_eq!(cx["witnesses"], serde_json::json!([]), "{cx:#}");
 }
 
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn a_contract_with_constants_is_proved() {
+    let spec = fixture("Limits.spec");
+    let (code, r) = verify_json(
+        &fixture(""),
+        &["Limits.sol", "--spec", spec.to_str().unwrap()],
+    );
+    assert_eq!(r["status"], "PROVED", "{r:#}");
+    assert_eq!(code, 0);
+    // the getter of the public constant is a function of its own; the private one has none
+    let functions = r["functions"].as_array().unwrap();
+    let signatures: Vec<_> = functions.iter().map(|f| &f["signature"]).collect();
+    assert_eq!(signatures, ["set(uint256)", "MAX()"], "{r:#}");
+}
+
 /// The decimal number `d` in lowercase hexadecimal, without leading zeros.
 fn hex_of_decimal(d: &str) -> String {
     let mut digits: Vec<u32> = d.bytes().map(|b| u32::from(b - b'0')).collect();
