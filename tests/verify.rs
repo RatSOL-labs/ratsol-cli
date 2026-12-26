@@ -496,6 +496,25 @@ fn every_mutant_is_disproved() {
             "include(uint128)",
             "reverts_if does not hold and the call returned, but ensures does not hold",
         ),
+        (
+            "ListingTruncatedPrice",
+            "Listing",
+            "raise(uint96)",
+            "reverts_if holds, but the call did not revert",
+        ),
+        (
+            "ListingWrongTag",
+            "Listing",
+            "describe(bytes4,bytes32)",
+            "reverts_if does not hold and the call returned, but ensures does not hold",
+        ),
+        (
+            "PositionBuggy",
+            "Position",
+            "settle(int256)",
+            // a loss that does not fit in an int256
+            "reverts_if holds, but the call did not revert",
+        ),
     ];
     let dir = tempfile::tempdir().unwrap();
     let cvc5 = cvc5();
