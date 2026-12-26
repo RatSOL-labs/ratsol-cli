@@ -1,24 +1,26 @@
-//! `ratsol verify`: compiling a contract, running the Lean core on it and reporting the result.
+//! `ratsol verify`: compiling a contract, running the Lean core on it and reporting the result, for
+//! one source file or for every specified contract of a project.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::paths::{Home, find_program, variable};
-use crate::project::{self, Project};
+use crate::project::{self, Project, Target};
 use crate::result::{Status, VerifyResult};
 use crate::{cvc5, lean, report, solc};
 
 #[derive(clap::Args)]
 pub struct VerifyArgs {
-    /// The Solidity source file.
-    source: PathBuf,
+    /// The Solidity source file. Without one, every contract of the project that has a
+    /// specification is verified, or those that ratsol.toml lists.
+    source: Option<PathBuf>,
 
     /// The specification file (.spec). Defaults to spec/<CONTRACT>.spec in the project.
-    #[arg(long)]
+    #[arg(long, requires = "source")]
     spec: Option<PathBuf>,
 
     /// The contract to verify. Defaults to the source file's name without its extension.
-    #[arg(long)]
+    #[arg(long, requires = "source")]
     contract: Option<String>,
 
     /// The solc 0.8.39 binary. Defaults to $RATSOL_SOLC, then to the one `ratsol setup` installed,
@@ -339,8 +341,93 @@ fn exit_code(proved: bool) -> ExitCode {
     }
 }
 
+/// Verifies `target` of `project`, and prints its report.
+fn verify_target(
+    args: &VerifyArgs,
+    tools: &Result<Tools, String>,
+    project: &Project,
+    target: &Target,
+) -> Outcome {
+    let spec = target.spec.display().to_string();
+    let source = match &target.source {
+        Ok(source) => source,
+        Err(e) => {
+            let outcome = Outcome::error(e.clone());
+            println!(
+                "{}",
+                report::render_without_contract(&spec, &outcome.result)
+            );
+            return outcome;
+        }
+    };
+    let job = Job {
+        project,
+        contract: &target.contract,
+        source,
+        spec: &project.root.join(&target.spec),
+    };
+    let outcome = run(args, tools, &job);
+    let subject = report::Subject {
+        contract: &target.contract,
+        source: &source.display().to_string(),
+        spec: &spec,
+    };
+    println!("{}", report::render(&subject, &outcome.result));
+    outcome
+}
+
+/// Verifies the contracts of the project that the working directory is in. Returns whether there is
+/// one and every one is proved, or why nothing could be verified.
+fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> {
+    let declared = project.declared()?;
+    let targets = project.targets(&declared)?;
+    let mut statuses = Vec::new();
+    if !targets.is_empty() {
+        let tools = Tools::find(args);
+        for target in &targets {
+            statuses.push(verify_target(args, &tools, project, target).result.status);
+        }
+        println!("{}", report::count(&statuses));
+    }
+    let unspecified = project.unspecified(&declared, &targets);
+    if !unspecified.is_empty() {
+        println!("\nNot verified, without a specification:");
+        for d in unspecified {
+            println!("  {} ({})", d.name, d.source.display());
+        }
+    }
+    if targets.is_empty() {
+        return Err(
+            "no contract of the project has a specification: start one with `ratsol spec new \
+             <CONTRACT>`"
+                .into(),
+        );
+    }
+    Ok(statuses.iter().all(|s| *s == Status::Proved))
+}
+
 pub fn verify(args: &VerifyArgs) -> ExitCode {
-    verify_source(args, &args.source)
+    if let Some(source) = &args.source {
+        return verify_source(args, source);
+    }
+    let project = match working_dir().and_then(|dir| project_in(&dir)) {
+        Ok(Some(project)) => Ok(project),
+        Ok(None) => {
+            eprintln!(
+                "error: there is no foundry.toml or ratsol.toml in this directory or above it: run \
+                 ratsol verify in a project, or give it a source file"
+            );
+            return ExitCode::from(2);
+        }
+        Err(e) => Err(e),
+    };
+    match project.and_then(|project| verify_project(args, &project)) {
+        Ok(proved) => exit_code(proved),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[cfg(test)]
@@ -365,8 +452,16 @@ mod tests {
         assert_eq!(source_name(Path::new("./src/Owner.sol")), "src/Owner.sol");
         assert_eq!(source_name(Path::new("/abs/Owner.sol")), "/abs/Owner.sol");
         let args = parse(&["src/Owner.sol", "--spec", "s.spec"]);
-        assert_eq!(contract_name(&args, &args.source), "Owner");
+        assert_eq!(contract_name(&args, Path::new("src/Owner.sol")), "Owner");
         let args = parse(&["src/Owner.sol", "--spec", "s.spec", "--contract", "Other"]);
-        assert_eq!(contract_name(&args, &args.source), "Other");
+        assert_eq!(contract_name(&args, Path::new("src/Owner.sol")), "Other");
+    }
+
+    #[test]
+    fn needs_a_source_for_the_options_about_one() {
+        assert_eq!(parse(&[]).source, None);
+        for args in [["--spec", "s.spec"], ["--contract", "C"]] {
+            assert!(Verify::try_parse_from([&["verify"], &args[..]].concat()).is_err());
+        }
     }
 }

@@ -13,6 +13,25 @@ pub struct Subject<'a> {
     pub spec: &'a str,
 }
 
+/// How many results there are, and how many with each status: `2 contracts: 1 PROVED, 1 UNKNOWN`.
+pub fn count(statuses: &[Status]) -> String {
+    let n = statuses.len();
+    let each: Vec<_> = Status::ALL
+        .into_iter()
+        .map(|s| (statuses.iter().filter(|t| **t == s).count(), s.name()))
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, name)| format!("{n} {name}"))
+        .collect();
+    let contracts = if n == 1 { "contract" } else { "contracts" };
+    format!("{n} {contracts}: {}", each.join(", "))
+}
+
+/// The report on `r`, about the specification `spec`, whose contract was not found.
+pub fn render_without_contract(spec: &str, r: &VerifyResult) -> String {
+    let reason = r.reason.as_deref().unwrap_or_default().trim_end();
+    format!("{spec}: {}\n\n{reason}\n", r.status.name())
+}
+
 /// Indents every line of `text` by `n` spaces.
 fn indent(text: &str, n: usize) -> String {
     let pad = " ".repeat(n);
@@ -221,6 +240,24 @@ mod tests {
         source: "src/Owner.sol",
         spec: "spec/Owner.spec",
     };
+
+    #[test]
+    fn counts_the_results() {
+        use Status::*;
+        assert_eq!(count(&[Proved]), "1 contract: 1 PROVED");
+        assert_eq!(
+            count(&[Error, Proved, Unsupported, Proved]),
+            "4 contracts: 2 PROVED, 1 UNSUPPORTED, 1 ERROR"
+        );
+    }
+
+    #[test]
+    fn reports_a_specification_without_a_contract() {
+        assert_eq!(
+            render_without_contract("spec/C.spec", &VerifyResult::error("no contract C in src")),
+            "spec/C.spec: ERROR\n\nno contract C in src\n"
+        );
+    }
 
     #[test]
     fn reports_a_proof() {

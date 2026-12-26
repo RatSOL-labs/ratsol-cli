@@ -42,6 +42,14 @@ pub enum Status {
 }
 
 impl Status {
+    pub const ALL: [Status; 5] = [
+        Status::Proved,
+        Status::Disproved,
+        Status::Unknown,
+        Status::Unsupported,
+        Status::Error,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Status::Proved => "PROVED",

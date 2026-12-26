@@ -38,13 +38,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Verify a contract against its specification.
+    /// Verify contracts against their specifications.
     ///
-    /// Compiles the contract once with the pinned solc (0.8.39, via IR, EVM version cancun) and the
-    /// optimizer and remappings of the project's foundry.toml, then asks the Lean core (ratsol-lean) to prove that the contract's Yul
-    /// meets the specification. If the proof leaves goals open, the core asks the pinned cvc5
-    /// (1.5.0) for a counterexample and replays it. Exits with 0 if the result is PROVED and with 1
-    /// otherwise.
+    /// With a source file, verifies one contract. Without one, verifies every contract of the
+    /// Foundry project around the working directory that has a specification.
+    ///
+    /// Compiles each contract once with the pinned solc (0.8.39, via IR, EVM version cancun), and the
+    /// optimizer and remappings of the project's foundry.toml, then asks the Lean core (ratsol-lean)
+    /// to prove that the contract's Yul meets the specification. If the proof leaves goals open, the
+    /// core asks the pinned cvc5 (1.5.0) for a counterexample and replays it. Exits with 0 if every
+    /// result is PROVED and with 1 otherwise.
     Verify(VerifyArgs),
 
     /// Work with specifications.
