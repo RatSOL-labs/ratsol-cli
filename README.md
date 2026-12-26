@@ -4,7 +4,7 @@ The command-line interface of Ratsol, written in Rust.
 
 Ratsol aims to give Solidity smart contracts, including contracts written by AI, a machine-checked proof that they meet their specification. The proofs are built and checked by the Lean core in [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean). This repository is the thin layer around it.
 
-> **Status:** early. `ratsol verify` proves a contract against its specification for the subset of Solidity and the specification language that ratsol-lean supports today. The seven examples in [`ratsol-examples`](https://github.com/RatSOL-labs/ratsol-examples) that have a specification, Owner, Vault, Tally, Token, Range, Listing and Position, are each `PROVED` from one command, and each of their nine mutants is `DISPROVED`, with a counterexample. The specifications of Vault, Tally, Token and Range have an invariant; for these the proof covers the deployment too.
+> **Status:** early. `ratsol verify` proves a contract against its specification for the subset of Solidity and the specification language that ratsol-lean supports today. The eight examples in [`ratsol-examples`](https://github.com/RatSOL-labs/ratsol-examples) that have a specification, Owner, Vault, Tally, Token, Range, Listing, Position and ERC20, are each `PROVED` from one command, and each of their eleven mutants is `DISPROVED`, with a counterexample. The specifications of Vault, Tally, Token and Range have an invariant; for these the proof covers the deployment too.
 
 ## Requirements
 
