@@ -129,21 +129,44 @@ pub fn check(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The standard JSON input that compiles `content`, the source unit `name`, with the pinned
-/// settings, and asks for what the Lean core reads: the AST, and for each contract the optimized
-/// Yul, the storage layout, the selectors, both bytecodes and the metadata (where solc records its
-/// version and settings).
-pub fn standard_json_input(name: &str, content: &str) -> Value {
+/// The settings of a compilation that a project may choose. The rest is pinned: via IR, for cancun.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    pub optimizer: bool,
+    pub optimizer_runs: u64,
+    /// As solc takes them: `[context:]prefix=target`.
+    pub remappings: Vec<String>,
+    /// The directories, besides the base directory, that solc may read imports from.
+    pub allowed: Vec<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            optimizer: true,
+            optimizer_runs: 200,
+            remappings: Vec::new(),
+            allowed: Vec::new(),
+        }
+    }
+}
+
+/// The standard JSON input that compiles `content`, the source unit `name`, with `settings`, and
+/// asks for what the Lean core reads: the AST of every source, and for each contract of this one the
+/// optimized Yul, the storage layout, the selectors, both bytecodes and the metadata (where solc
+/// records its version and settings).
+pub fn standard_json_input(name: &str, content: &str, settings: &Settings) -> Value {
     json!({
         "language": "Solidity",
         "sources": { name: { "content": content } },
         "settings": {
             "viaIR": true,
-            "optimizer": { "enabled": true, "runs": 200 },
+            "optimizer": { "enabled": settings.optimizer, "runs": settings.optimizer_runs },
             "evmVersion": "cancun",
+            "remappings": settings.remappings,
             "outputSelection": {
-                "*": {
-                    "": ["ast"],
+                "*": { "": ["ast"] },
+                name: {
                     "*": [
                         "irOptimized",
                         "storageLayout",
@@ -158,11 +181,22 @@ pub fn standard_json_input(name: &str, content: &str) -> Value {
     })
 }
 
-/// Runs `solc --standard-json` on `input` and returns its output, unchanged. Errors in the
-/// contract are part of the output, for the Lean core to report; this fails only if solc does.
-pub fn compile(path: &Path, input: &Value) -> Result<Vec<u8>, String> {
-    let mut child = Command::new(path)
-        .arg("--standard-json")
+/// Runs `solc --standard-json` on `input` and returns its output, unchanged. Imports are read from
+/// the directory `base`, and from those in `allowed`. Errors in the contract are part of the output,
+/// for the Lean core to report; this fails only if solc does.
+pub fn compile(
+    path: &Path,
+    input: &Value,
+    base: &Path,
+    allowed: &[PathBuf],
+) -> Result<Vec<u8>, String> {
+    let mut command = Command::new(path);
+    command.arg("--standard-json").arg("--base-path").arg(base);
+    if !allowed.is_empty() {
+        let dirs: Vec<_> = allowed.iter().map(|d| d.display().to_string()).collect();
+        command.arg("--allow-paths").arg(dirs.join(","));
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -271,7 +305,7 @@ mod tests {
 
     #[test]
     fn asks_for_what_the_core_reads() {
-        let input = standard_json_input("src/Owner.sol", "contract Owner {}");
+        let input = standard_json_input("src/Owner.sol", "contract Owner {}", &Settings::default());
         assert_eq!(
             input["sources"]["src/Owner.sol"]["content"],
             "contract Owner {}"
@@ -283,14 +317,27 @@ mod tests {
             settings["optimizer"],
             json!({ "enabled": true, "runs": 200 })
         );
-        assert_eq!(settings["outputSelection"]["*"][""], json!(["ast"]));
+        assert_eq!(settings["remappings"], json!([]));
+        // the AST of every source, but only this source's contracts
+        let selection = &settings["outputSelection"];
+        assert_eq!(selection["*"], json!({ "": ["ast"] }));
+        assert_eq!(selection["src/Owner.sol"]["*"].as_array().unwrap().len(), 6);
+    }
+
+    #[test]
+    fn compiles_with_the_settings_it_is_given() {
+        let settings = Settings {
+            optimizer: false,
+            optimizer_runs: 1,
+            remappings: vec!["a/=lib/a/".into()],
+            allowed: vec!["/lib".into()],
+        };
+        let input = standard_json_input("C.sol", "", &settings);
         assert_eq!(
-            settings["outputSelection"]["*"]["*"]
-                .as_array()
-                .unwrap()
-                .len(),
-            6
+            input["settings"]["optimizer"],
+            json!({ "enabled": false, "runs": 1 })
         );
+        assert_eq!(input["settings"]["remappings"], json!(["a/=lib/a/"]));
     }
 
     #[test]

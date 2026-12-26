@@ -117,8 +117,9 @@ pub fn compile(
     content: &str,
     work: &Path,
 ) -> Result<PathBuf, String> {
-    let input = solc::standard_json_input(&source_name(source), content);
-    let output = solc::compile(solc_path, &input)?;
+    let settings = solc::Settings::default();
+    let input = solc::standard_json_input(&source_name(source), content, &settings);
+    let output = solc::compile(solc_path, &input, &source_dir()?, &settings.allowed)?;
     let path = work.join("solc-output.json");
     std::fs::write(&path, output).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(path)
