@@ -13,8 +13,9 @@
 //! `RATSOL_CVC5`. Every other test runs without cvc5, whatever `RATSOL_CVC5` and `PATH` hold. No
 //! test uses what `ratsol setup` installed.
 //!
-//! Each proof takes several seconds and up to 3.2 GB of memory, so they run one at a time. Every
-//! JSON result is checked against the schema in the ratsol-lean checkout.
+//! Most proofs take from several seconds to a few minutes. The longest is that of ERC20: about 7
+//! minutes and 4.4 GB of memory, and each of its two mutants takes about 3.5 minutes. So they run
+//! one at a time. Every JSON result is checked against the schema in the ratsol-lean checkout.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
