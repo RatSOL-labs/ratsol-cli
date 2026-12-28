@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.39;
 
-/// Parameters a specification cannot name as they are, and return values it cannot describe.
+/// Parameters a specification cannot name as they are, and return values without names.
 contract Names {
     mapping(address owner => mapping(address => uint256)) public allowance;
     uint256 public total;
