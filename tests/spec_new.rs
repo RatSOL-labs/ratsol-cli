@@ -115,13 +115,39 @@ fn writes_a_skeleton_for_every_example() {
         ("Tally", 4),
         ("Token", 3),
         ("Range", 6),
-        ("Receiver", 2),
     ] {
         let dir = project_with(&example(contract));
         let text = skeleton(dir.path(), contract);
         assert_eq!(text.matches("  function ").count(), functions, "{text}");
         assert_eq!(text.matches("// TODO: ").count(), 2 * functions, "{text}");
     }
+}
+
+#[test]
+#[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
+fn lists_receive_fallback_and_inherited_functions() {
+    let blocks = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|l| l.ends_with(" {"));
+        lines.skip(1).map(|l| l.trim().to_string()).collect()
+    };
+    let dir = project_with(&example("Receiver"));
+    assert_eq!(
+        blocks(&skeleton(dir.path(), "Receiver")),
+        [
+            "function received() returns (uint256) {",
+            "function fallbackCalls() returns (uint256) {",
+            "receive() {",
+            "fallback() {",
+        ]
+    );
+    let dir = project_with(&fixture("Inherits.sol"));
+    assert_eq!(
+        blocks(&skeleton(dir.path(), "Inherits")),
+        [
+            "function add(uint256 amount) {",
+            "function total() returns (uint256) {",
+        ]
+    );
 }
 
 #[test]
@@ -160,8 +186,7 @@ spec Names {
     // TODO: ensures ...;
   }
 
-  function pair() {
-    // Returns (uint256, bool), which a specification cannot describe yet.
+  function pair() returns (uint256 ret0, bool ret1) {
     // TODO: reverts_if ...;
     // TODO: ensures ...;
   }
@@ -183,12 +208,12 @@ spec Names {
 #[test]
 #[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
 fn a_contract_without_a_skeleton_leaves_no_file() {
-    let dir = project_with(&fixture("Inherits.sol"));
-    let err = refused(dir.path(), &["Inherits"]);
+    let dir = project_with(&fixture("BaseSlot.sol"));
+    let err = refused(dir.path(), &["BaseSlot"]);
     assert!(err.starts_with("error: UNSUPPORTED: "), "{err}");
-    assert!(err.contains("inherits from other contracts"), "{err}");
+    assert!(err.contains("sets its storage base slot"), "{err}");
 
-    let err = refused(dir.path(), &["Other", "--source", "src/Inherits.sol"]);
+    let err = refused(dir.path(), &["Other", "--source", "src/BaseSlot.sol"]);
     assert!(err.contains("has no contract named Other"), "{err}");
 
     let dir = project_with(&fixture("Broken.sol"));

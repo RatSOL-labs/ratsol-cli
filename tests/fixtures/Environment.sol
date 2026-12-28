@@ -59,14 +59,6 @@ contract Balance {
     }
 }
 
-contract Self {
-    address public x;
-
-    function set() external {
-        x = address(this);
-    }
-}
-
 contract Sends {
     uint256 public x;
 

@@ -48,6 +48,10 @@ fn counterexample(out: &mut String, cx: &Counterexample) {
     for a in &cx.args {
         let _ = writeln!(out, "              {:<12} {} ({})", a.name, a.value, a.ty);
     }
+    if let Some(data) = &cx.calldata {
+        let shown = if data == "0x" { "empty" } else { data };
+        let _ = writeln!(out, "              {:<12} {shown}", "calldata");
+    }
     for g in &cx.ghosts {
         let _ = writeln!(out, "              {:<12} {} (ghost)", g.name, g.value);
     }
@@ -329,6 +333,19 @@ mod tests {
              key 5: 9\n                           every other slot: 0\n              witnesses    \
              3, 11\n              revert data  0x4e487b71\n"
         ), "{text}");
+    }
+
+    #[test]
+    fn reports_calldata() {
+        let mut r = fixture("owner-buggy-disproved.json");
+        for (data, line) in [
+            ("0x", "              calldata     empty\n"),
+            ("0x0102", "              calldata     0x0102\n"),
+        ] {
+            r.functions[0].counterexample.as_mut().unwrap().calldata = Some(data.into());
+            let text = render(&OWNER, &r);
+            assert!(text.contains(line), "{text}");
+        }
     }
 
     #[test]
