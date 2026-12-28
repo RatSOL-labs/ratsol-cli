@@ -420,11 +420,10 @@ fn what_the_model_leaves_out_is_unsupported() {
         ("CodeHash", "`<address>.codehash` (Environment.sol:42)"),
         ("Origin", "`tx.origin` (Environment.sol:50)"),
         ("Balance", "`<address>.balance` (Environment.sol:58)"),
-        ("Self", "`this` (Environment.sol:66)"),
-        ("Sends", "`call` (Environment.sol:75)"),
+        ("Sends", "`call` (Environment.sol:67)"),
         (
             "Destroys",
-            "`selfdestruct` in assembly (Environment.sol:86)",
+            "`selfdestruct` in assembly (Environment.sol:78)",
         ),
     ];
     // the contract is refused before its specification is read
