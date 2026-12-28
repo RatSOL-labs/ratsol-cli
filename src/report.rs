@@ -48,6 +48,16 @@ fn counterexample(out: &mut String, cx: &Counterexample) {
     for a in &cx.args {
         let _ = writeln!(out, "              {:<12} {} ({})", a.name, a.value, a.ty);
     }
+    if let Some(address) = &cx.address {
+        let _ = writeln!(out, "              {:<12} {address}", "address(this)");
+    }
+    for i in &cx.immutables {
+        let _ = writeln!(
+            out,
+            "              {:<12} {} ({}, immutable)",
+            i.name, i.value, i.ty
+        );
+    }
     for g in &cx.ghosts {
         let _ = writeln!(out, "              {:<12} {} (ghost)", g.name, g.value);
     }
@@ -227,7 +237,7 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::result::{Deployment, Ghost};
+    use crate::result::{Argument, Deployment, Ghost};
 
     fn fixture(name: &str) -> VerifyResult {
         let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -350,6 +360,29 @@ mod tests {
             text.contains(
                 " (address)\n              deposited    1 (ghost)\n              withdrawn    -2 \
                  (ghost)\n              storage "
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn reports_the_address_and_immutables() {
+        let mut r = fixture("owner-buggy-disproved.json");
+        let cx = r.functions[0].counterexample.as_mut().unwrap();
+        // no key for a contract that has neither
+        let json = serde_json::to_value(&*cx).unwrap();
+        assert!(json.get("address").is_none() && json.get("immutables").is_none());
+        cx.address = Some("0x0000000000000000000000000000000000000005".into());
+        cx.immutables = vec![Argument {
+            name: "cap".into(),
+            ty: "uint128".into(),
+            value: "7".into(),
+        }];
+        let text = render(&OWNER, &r);
+        assert!(
+            text.contains(
+                "              address(this) 0x0000000000000000000000000000000000000005\n              \
+                 cap          7 (uint128, immutable)\n              storage "
             ),
             "{text}"
         );
