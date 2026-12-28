@@ -15,7 +15,10 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - **Several return values.** `returns (uint256 amountOut, bool capped)` names them, and `ensures` reads them by these names. A single return value is `result`, as before.
 - **`receive` and `fallback`.** A specification has a block for each, `receive() { ... }` and `fallback() { ... }`, and a contract that has one of them needs its block. A `fallback` that takes the calldata as a parameter is still `UNSUPPORTED`.
 - `ratsol spec new` writes all of these into the skeleton.
+- **`immutable` variables**, of any supported type. A specification names one like a state variable. A function's proof holds for all their values, so say what the constructor sets in an `invariant`, such as `price != 0`; the proof of the deployment checks it.
+- **`address(this)`**, in contracts and in specifications. With `invariant __self == address(this)`, a check such as `require(address(this) == __self)` can be proved not to stop a direct call.
 - In the JSON output, a counterexample has `calldata`: the calldata of a call that runs `receive` or `fallback`, and `null` for a function. The report for a person shows it too.
+- A counterexample shows the values of the immutables, and the contract's address if it matters. In the JSON output these are the new fields `immutables` and `address`, present only for such contracts.
 
 ### Fixed
 

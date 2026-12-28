@@ -177,6 +177,12 @@ pub struct Counterexample {
     /// The ghost variables' values before the call, in the order they are declared.
     #[serde(default)]
     pub ghosts: Vec<Ghost>,
+    /// The contract's address, in hexadecimal, if its code or the specification reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The values of the contract's immutables, in the order they are declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub immutables: Vec<Argument>,
 }
 
 /// The value of a ghost variable before the call, in decimal.
