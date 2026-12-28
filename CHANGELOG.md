@@ -9,6 +9,12 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 
 ## Unreleased
 
+### Added
+
+- `immutable` variables, of any supported type. A specification names one like a state variable. A function's proof holds for all their values, so say what the constructor sets in an `invariant`, such as `price != 0`; the proof of the deployment checks it.
+- `address(this)`, in contracts and in specifications. With `invariant __self == address(this)`, a check such as `require(address(this) == __self)` can be proved not to stop a direct call.
+- A counterexample shows the values of the immutables, and the contract's address if it matters. In the JSON output these are the new fields `immutables` and `address`, present only for such contracts.
+
 ### Fixed
 
 - A contract that chooses between two values by a `bool` it stores, such as `if (flag) tag = x; else tag = y;`, can now be `PROVED`. It could be `UNKNOWN` although it met its specification.
