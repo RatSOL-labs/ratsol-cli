@@ -11,12 +11,18 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 
 ### Added
 
-- `immutable` variables, of any supported type. A specification names one like a state variable. A function's proof holds for all their values, so say what the constructor sets in an `invariant`, such as `price != 0`; the proof of the deployment checks it.
-- `address(this)`, in contracts and in specifications. With `invariant __self == address(this)`, a check such as `require(address(this) == __self)` can be proved not to stop a direct call.
+- **Inheritance.** A contract may inherit from others and implement interfaces, with `virtual`, `override` and `super`. Its specification names the inherited state variables and specifies the inherited public functions as if they were the contract's own. If two state variables have the same name, a specification cannot use it.
+- **Several return values.** `returns (uint256 amountOut, bool capped)` names them, and `ensures` reads them by these names. A single return value is `result`, as before.
+- **`receive` and `fallback`.** A specification has a block for each, `receive() { ... }` and `fallback() { ... }`, and a contract that has one of them needs its block. A `fallback` that takes the calldata as a parameter is still `UNSUPPORTED`.
+- `ratsol spec new` writes all of these into the skeleton.
+- **`immutable` variables**, of any supported type. A specification names one like a state variable. A function's proof holds for all their values, so say what the constructor sets in an `invariant`, such as `price != 0`; the proof of the deployment checks it.
+- **`address(this)`**, in contracts and in specifications. With `invariant __self == address(this)`, a check such as `require(address(this) == __self)` can be proved not to stop a direct call.
+- In the JSON output, a counterexample has `calldata`: the calldata of a call that runs `receive` or `fallback`, and `null` for a function. The report for a person shows it too.
 - A counterexample shows the values of the immutables, and the contract's address if it matters. In the JSON output these are the new fields `immutables` and `address`, present only for such contracts.
 
 ### Fixed
 
+- A function that reverts with a custom error that has one argument, such as `revert NotOwner(msg.sender)`, can now be `PROVED`. Its proof stopped with an error before, and the result was `UNKNOWN`.
 - A contract that chooses between two values by a `bool` it stores, such as `if (flag) tag = x; else tag = y;`, can now be `PROVED`. It could be `UNKNOWN` although it met its specification.
 - The proof of an invariant such as `b == a * 2`, over two variables packed in one slot, now finishes. It ran without end before.
 

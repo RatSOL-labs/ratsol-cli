@@ -338,16 +338,16 @@ fn a_specification_for_another_contract_is_an_error() {
 
 #[test]
 #[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
-fn inheritance_is_unsupported() {
+fn a_storage_base_slot_is_unsupported() {
     let spec = examples_dir().join("spec").join("Owner.spec");
     let (code, r) = verify_json(
         &fixture(""),
-        &["Inherits.sol", "--spec", spec.to_str().unwrap()],
+        &["BaseSlot.sol", "--spec", spec.to_str().unwrap()],
     );
     assert_eq!(r["status"], "UNSUPPORTED", "{r:#}");
     assert_eq!(code, 1);
     assert!(r["reason"].as_str().unwrap().ends_with(
-        "inherits from other contracts, which is outside the supported subset (Inherits.sol:9)"
+        "sets its storage base slot (`layout at`), which is outside the supported subset (BaseSlot.sol:5)"
     ));
 }
 
@@ -420,11 +420,10 @@ fn what_the_model_leaves_out_is_unsupported() {
         ("CodeHash", "`<address>.codehash` (Environment.sol:42)"),
         ("Origin", "`tx.origin` (Environment.sol:50)"),
         ("Balance", "`<address>.balance` (Environment.sol:58)"),
-        ("Self", "`this` (Environment.sol:66)"),
-        ("Sends", "`call` (Environment.sol:75)"),
+        ("Sends", "`call` (Environment.sol:67)"),
         (
             "Destroys",
-            "`selfdestruct` in assembly (Environment.sol:86)",
+            "`selfdestruct` in assembly (Environment.sol:78)",
         ),
     ];
     // the contract is refused before its specification is read
