@@ -165,6 +165,9 @@ pub struct Counterexample {
     /// msg.value, in decimal.
     pub value: String,
     pub args: Vec<Argument>,
+    /// The calldata of a call that runs `receive` or `fallback`, in hexadecimal.
+    #[serde(default)]
+    pub calldata: Option<String>,
     /// The words of the storage before the call; every other slot holds 0.
     pub storage: Vec<StorageWord>,
     /// The other values a `forall` over a large type was tried on, in decimal.
@@ -399,6 +402,7 @@ mod tests {
         assert_eq!(cx.revert_data, None);
         // a result from before ghost variables were reported reads as having none
         assert!(cx.ghosts.is_empty());
+        assert_eq!(cx.calldata, None);
         assert_eq!(r.functions[1].counterexample, None);
         assert!(!r.trusted.is_empty());
     }
