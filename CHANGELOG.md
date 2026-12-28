@@ -7,6 +7,13 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - a patch release, such as 0.1.1, only fixes: what worked before works the same way;
 - a minor release, such as 0.2.0, adds features, and may need changes to specifications, commands or programs that read the JSON output. Its notes say which.
 
+## Unreleased
+
+### Fixed
+
+- A contract that chooses between two values by a `bool` it stores, such as `if (flag) tag = x; else tag = y;`, can now be `PROVED`. It could be `UNKNOWN` although it met its specification.
+- The proof of an invariant such as `b == a * 2`, over two variables packed in one slot, now finishes. It ran without end before.
+
 ## 0.1.0
 
 The first public beta. `ratsol verify` takes a Solidity contract and a specification of what each of its functions must do, and either proves in Lean that the contract meets it, for every caller, argument, value and storage, or looks for a call that breaks it.
