@@ -17,6 +17,8 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - `ratsol spec new` writes all of these into the skeleton.
 - **`immutable` variables**, of any supported type. A specification names one like a state variable. A function's proof holds for all their values, so say what the constructor sets in an `invariant`, such as `price != 0`; the proof of the deployment checks it.
 - **`address(this)`**, in contracts and in specifications. With `invariant __self == address(this)`, a check such as `require(address(this) == __self)` can be proved not to stop a direct call.
+- **Structs**, in state variables, in mappings from `address`, and as parameters and return values. A specification reads them by their members: `limits.maxDebt`, `positions[msg.sender].debt`, `result.debt`. An array or a `string` inside a struct is still `UNSUPPORTED`, and a specification cannot read a struct in a nested mapping, or a mapping inside a struct that is itself in a mapping.
+- In the JSON output, a storage word in a struct of several slots has the new field `offset` if it is not in the struct's first slot. `offset` is how many slots after the first one it is. The report for a person says it too.
 - In the JSON output, a counterexample has `calldata`: the calldata of a call that runs `receive` or `fallback`, and `null` for a function. The report for a person shows it too.
 - A counterexample shows the values of the immutables, and the contract's address if it matters. In the JSON output these are the new fields `immutables` and `address`, present only for such contracts.
 
