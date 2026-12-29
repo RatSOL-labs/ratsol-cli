@@ -17,6 +17,7 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - `ratsol spec new` writes all of these into the skeleton.
 - **`immutable` variables**, of any supported type. A specification names one like a state variable. A function's proof holds for all their values, so say what the constructor sets in an `invariant`, such as `price != 0`; the proof of the deployment checks it.
 - **`address(this)`**, in contracts and in specifications. With `invariant __self == address(this)`, a check such as `require(address(this) == __self)` can be proved not to stop a direct call.
+- **Events in specifications.** `emits Transfer(msg.sender, to, value);` lists an event of a call that does not revert, and `emits FeePaid(msg.sender, fee) if fee != 0;` one that is emitted only under a condition. The list is exact: a missing event, a wrong argument, another order or one event too many is `DISPROVED`, with a counterexample. A function without an `emits` clause says nothing about its events, so specifications written for 0.1.0 mean the same.
 - In the JSON output, a counterexample has `calldata`: the calldata of a call that runs `receive` or `fallback`, and `null` for a function. The report for a person shows it too.
 - A counterexample shows the values of the immutables, and the contract's address if it matters. In the JSON output these are the new fields `immutables` and `address`, present only for such contracts.
 
