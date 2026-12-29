@@ -582,6 +582,12 @@ fn every_mutant_is_disproved() {
             "transferFrom(address,address,uint256)",
             "reverts_if does not hold and the call returned, but it did not emit exactly the events of emits",
         ),
+        (
+            "LendingBuggy",
+            "Lending",
+            "borrow(uint128)",
+            "reverts_if holds, but the call did not revert",
+        ),
     ];
     let dir = tempfile::tempdir().unwrap();
     let cvc5 = cvc5();
