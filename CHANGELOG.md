@@ -7,7 +7,11 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - a patch release, such as 0.1.1, only fixes: what worked before works the same way;
 - a minor release, such as 0.2.0, adds features, and may need changes to specifications, commands or programs that read the JSON output. Its notes say which.
 
-## Unreleased
+## 0.2.0
+
+A larger part of Solidity: inheritance, structs, `immutable` variables, `receive` and `fallback`, several return values and `address(this)`. A specification can now also say which events a call emits.
+
+To upgrade, run `cargo install` with the tag of this release, then `ratsol setup`, which installs the core of this version next to the old one. Specifications, commands and `ratsol.toml` files written for 0.1.0 work without changes. The JSON output has new fields, listed below: a program that checks it against its own copy of the schema needs the new one, since the schema allows no unknown field.
 
 ### Added
 
@@ -28,6 +32,28 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - A function that reverts with a custom error that has one argument, such as `revert NotOwner(msg.sender)`, can now be `PROVED`. Its proof stopped with an error before, and the result was `UNKNOWN`.
 - A contract that chooses between two values by a `bool` it stores, such as `if (flag) tag = x; else tag = y;`, can now be `PROVED`. It could be `UNKNOWN` although it met its specification.
 - The proof of an invariant such as `b == a * 2`, over two variables packed in one slot, now finishes. It ran without end before.
+
+### Limits
+
+These are still `UNSUPPORTED`. The reason names the construct, with its file and line.
+
+- Calls to other contracts, sending ether, `delegatecall`, creating contracts and `selfdestruct`. State variables and parameters of a contract type too.
+- Loops and recursion.
+- State variables and parameters that are arrays, `string`, `bytes`, enums or user-defined types, and structs with an array or a `string` inside.
+- `transient` variables.
+- `block`, `tx`, `gasleft()`, balances, the code of other accounts and `msg.data`, and a `fallback` that takes the calldata as a parameter.
+- `sha256` and `ecrecover`.
+
+A specification still cannot say:
+
+- what data a revert has, or which events the constructor emits;
+- what a function returns if it returns a `string` or an array;
+- what a mapping holds, unless it goes from `address` to `uint256` or to a struct, or from `address` to a mapping from `address` to `uint256`;
+- a constant's name: write its value.
+
+The other limits of 0.1.0 still hold, except the one on two variables packed in one slot, which is fixed: `solc` 0.8.39 via IR for `cancun`, correct contracts that can be `UNKNOWN`, and no counterexample for a constructor.
+
+Proofs of larger contracts need more memory than those of 0.1.0's examples. On a laptop, ERC20 took about 7 minutes and 4.8 GB, and Sale, with four immutables and three invariants, about 3.5 minutes and 8.4 GB. A machine with 8 GB of memory is not enough for a contract like Sale.
 
 ## 0.1.0
 
