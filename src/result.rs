@@ -212,6 +212,10 @@ pub enum StorageWord {
     Entry {
         mapping: String,
         key: String,
+        /// For an entry that is a struct of several slots, how many slots after its first one the
+        /// word is, if it is not in the first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<String>,
         word: String,
     },
 }
@@ -422,9 +426,18 @@ mod tests {
             StorageWord::Entry {
                 mapping: "0".into(),
                 key: "5".into(),
+                offset: None,
                 word: "1".into()
             }
         );
+    }
+
+    #[test]
+    fn keeps_the_offset_in_a_struct() {
+        let json = r#"{"mapping":"0","key":"5","offset":"1","word":"7"}"#;
+        let w: StorageWord = serde_json::from_str(json).unwrap();
+        assert!(matches!(&w, StorageWord::Entry { offset: Some(o), .. } if o == "1"));
+        assert_eq!(serde_json::to_string(&w).unwrap(), json);
     }
 
     #[test]

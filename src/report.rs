@@ -69,8 +69,15 @@ fn counterexample(out: &mut String, cx: &Counterexample) {
     for w in &cx.storage {
         let place = match w {
             StorageWord::Slot { slot, .. } => format!("slot {slot}"),
-            StorageWord::Entry { mapping, key, .. } => {
-                format!("mapping at slot {mapping}, key {key}")
+            StorageWord::Entry {
+                mapping,
+                key,
+                offset,
+                ..
+            } => {
+                let after = offset.as_ref().map(|o| format!(", slot {o} of the struct"));
+                let after = after.unwrap_or_default();
+                format!("mapping at slot {mapping}, key {key}{after}")
             }
         };
         let (StorageWord::Slot { word, .. } | StorageWord::Entry { word, .. }) = w;
@@ -332,7 +339,14 @@ mod tests {
             StorageWord::Entry {
                 mapping: "0".into(),
                 key: "5".into(),
+                offset: None,
                 word: "9".into(),
+            },
+            StorageWord::Entry {
+                mapping: "0".into(),
+                key: "5".into(),
+                offset: Some("1".into()),
+                word: "4".into(),
             },
         ];
         cx.witnesses = vec!["3".into(), "11".into()];
@@ -340,7 +354,7 @@ mod tests {
         let text = render(&OWNER, &r);
         assert!(text.contains(
             "              storage      slot 1: 7\n                           mapping at slot 0, \
-             key 5: 9\n                           every other slot: 0\n              witnesses    \
+             key 5: 9\n                           mapping at slot 0, key 5, slot 1 of the struct: 4\n                           every other slot: 0\n              witnesses    \
              3, 11\n              revert data  0x4e487b71\n"
         ), "{text}");
     }
