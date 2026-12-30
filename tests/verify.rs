@@ -618,9 +618,11 @@ fn every_mutant_is_disproved() {
             violation.starts_with("reverts_if holds"),
             "{mutant}: {requirement}"
         );
-        assert_eq!(
-            r["trusted"].as_array().unwrap().len(),
-            10,
+        let trusted = r["trusted"].as_array().unwrap();
+        assert!(
+            trusted
+                .iter()
+                .any(|t| t.as_str().unwrap().contains("replays the counterexample")),
             "{mutant}: the list for a counterexample"
         );
     }

@@ -22,6 +22,11 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
   - the constructor has parameters, and can run any inline assembly: the compiled code copies the added bytes to memory.
 
   This includes assembly in modifiers, base contracts, initial values, libraries and functions that the constructor uses. Assembly that only other functions run is not affected. The reason names the assembly, with its file and line. If you have a result for a contract with an invariant and inline assembly in its constructor, verify it again.
+- **A wrong `PROVED` for a contract that deploys other code.** `return` in inline assembly in a constructor deploys the bytes it returns, in place of the code that was proved, and `stop` deploys no code. This gave a wrong result with or without an invariant. A contract is now `UNSUPPORTED` if its constructor can run one of them, also in a modifier, a base contract, an initial value, a library or a function that the constructor uses, even if calls use that function too. The same holds if the contract has inline assembly and its compiled constructor does not end by returning the contract's code. `return` and `stop` in functions that the constructor does not use are not affected. If you have a result for a contract with inline assembly in its constructor, verify it again.
+
+### Changed
+
+- The list of what a result relies on without proof says for every contract that the constructor returns the code that was proved. Before, only a specification with an invariant had this line. The form of the JSON output is the same.
 
 ## 0.2.0
 
