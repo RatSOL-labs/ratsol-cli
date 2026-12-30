@@ -7,7 +7,13 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - a patch release, such as 0.1.1, only fixes: what worked before works the same way;
 - a minor release, such as 0.2.0, adds features, and may need changes to specifications, commands or programs that read the JSON output. Its notes say which.
 
-## Unreleased
+## 0.2.1
+
+Fixes for wrong results that a security review of 0.2.0 found. No feature is added.
+
+**Verify again what you verified with 0.1.0 or 0.2.0** if the contract has inline assembly, or if its specification reads a `private` variable of a base contract. This matters most if someone you do not trust wrote the contract: 0.2.0 could report `PROVED` for a contract that breaks its specification.
+
+To upgrade, run `cargo install` with the tag of this release, then `ratsol setup`. Commands, `ratsol.toml` files and the form of the JSON output are the same. Some contracts that were `PROVED` are now `UNSUPPORTED`, since the proof did not cover all that they can do. A specification that names a parameter or a constant in one of the ways below is now an `ERROR`.
 
 ### Fixed
 
