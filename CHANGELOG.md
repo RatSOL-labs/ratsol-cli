@@ -14,7 +14,7 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - **A wrong `PROVED`.** Inline assembly could make a contract read calldata after a function's arguments, or an argument that is not a value of its type. The proof did not cover such calls, so a function that was proved to always revert could succeed for a caller who sent more bytes. These contracts are now `UNSUPPORTED`:
   - inline assembly sets a calldata variable, such as `a.offset := 4`, `a.length := 1` or `s := 4`;
   - the contract has inline assembly, and uses a function with a calldata parameter or return value as a function pointer;
-  - the compiled code of a function reads calldata after its arguments in any other way.
+  - the contract has inline assembly, and the compiled code of a function reads calldata after its arguments, or at a position that `ratsol` cannot tell.
 
   The reason names the variable or the function, with its file and line. As for `msg.data`, code in a base contract, a library or a free function counts, even if the contract does not call it. If you have a result for a contract with inline assembly, verify it again.
 
