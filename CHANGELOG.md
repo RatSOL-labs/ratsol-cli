@@ -17,6 +17,11 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
   - the contract has inline assembly, and the compiled code of a function reads calldata after its arguments, or at a position that `ratsol` cannot tell.
 
   The reason names the variable or the function, with its file and line. As for `msg.data`, code in a base contract, a library or a free function counts, even if the contract does not call it. If you have a result for a contract with inline assembly, verify it again.
+- **A wrong `PROVED` for an invariant.** Whoever deploys a contract can send more bytes after the constructor's arguments. The deployed code is the same, but inline assembly in the constructor could read these bytes and break the invariant, and the proof did not cover such a deployment. If the specification has an invariant, these contracts are now `UNSUPPORTED`:
+  - the constructor can run inline assembly with `codesize` or `codecopy`;
+  - the constructor has parameters, and can run any inline assembly: the compiled code copies the added bytes to memory.
+
+  This includes assembly in modifiers, base contracts, initial values, libraries and functions that the constructor uses. Assembly that only other functions run is not affected. The reason names the assembly, with its file and line. If you have a result for a contract with an invariant and inline assembly in its constructor, verify it again.
 
 ## 0.2.0
 
