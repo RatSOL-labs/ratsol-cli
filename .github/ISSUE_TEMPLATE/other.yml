@@ -1,0 +1,33 @@
+name: Another problem
+description: A crash, a confusing message, a mistake in the documentation or an example, or anything else that is wrong
+labels: [bug]
+body:
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where is the problem?
+      options:
+        - The ratsol command
+        - The documentation or the website
+        - The examples
+        - Somewhere else
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is wrong?
+      description: What you did, what happened, and what you expected. For a page, add its address. This issue is public, so leave out anything private.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The command you ran and everything it printed, if there is one.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `ratsol --version` prints, if it matters.

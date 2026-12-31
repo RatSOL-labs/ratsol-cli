@@ -1,0 +1,21 @@
+name: Feature request
+description: Something you would like RatSOL to do, other than support for more of Solidity
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        These requests are read, noted for planning and closed: new features are not open for pull requests.
+        For Solidity that is `UNSUPPORTED`, use the form "Unsupported construct".
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need?
+      description: What you are trying to do, and what stands in the way today. This issue is public.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: A command, an option or a line of a specification, if you have an idea.

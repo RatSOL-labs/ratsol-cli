@@ -1,19 +1,19 @@
 name: Wrong result
-description: A PROVED for a contract that breaks its specification, or a DISPROVED for one that meets it
+description: A DISPROVED for a contract that meets its specification, or another mistake in the report
 title: "Wrong result: "
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        A wrong result is the most serious problem `ratsol` can have, so these reports come first.
+        **Is the contract `PROVED` although it breaks its specification?** Do not use this form. [Report it privately](https://github.com/RatSOL-labs/ratsol-cli/security/advisories/new): people may rely on that result.
+
         This issue is public: leave out code you cannot share. The smaller the contract, the sooner the cause is found.
   - type: dropdown
     id: result
     attributes:
       label: What is wrong?
       options:
-        - PROVED, but the contract breaks the specification
         - DISPROVED, but the contract meets the specification
         - Something else in the report is wrong
     validations:
@@ -38,7 +38,7 @@ body:
     id: reason
     attributes:
       label: Why is the result wrong?
-      description: For a wrong PROVED, a call that breaks the specification, if you have one. For a wrong DISPROVED, what the call in the report really does.
+      description: For a wrong DISPROVED, what the call in the report really does.
     validations:
       required: true
   - type: textarea

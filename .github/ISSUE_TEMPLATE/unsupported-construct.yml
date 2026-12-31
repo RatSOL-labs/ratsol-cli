@@ -7,6 +7,7 @@ body:
     attributes:
       value: |
         The [release notes](https://github.com/RatSOL-labs/ratsol-cli/blob/main/CHANGELOG.md) list what is not supported yet. A report is still useful for something on the list: it shows what is needed most.
+        These requests are read, noted for planning and closed: support for more of Solidity is not open for pull requests.
         This issue is public: leave out code you cannot share.
   - type: input
     id: construct
