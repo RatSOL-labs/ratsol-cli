@@ -7,6 +7,13 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - a patch release, such as 0.1.1, only fixes: what worked before works the same way;
 - a minor release, such as 0.2.0, adds features, and may need changes to specifications, commands or programs that read the JSON output. Its notes say which.
 
+## Unreleased
+
+### Fixed
+
+- `ratsol setup` stops if the cvc5 library that the core loads is not the expected one. The build downloads it from GitHub, where the owner of a release can replace its files, and it was not checked. The SHA-256 of each archive is now part of the build. The earlier versions do not check it, also when they are installed anew. There is no sign that an archive was changed.
+- A result is `PROVED` only if the finished proof passes a second check without that library, whose native code runs inside the process that checks the proof. The proof must be of the expected statements and depend only on the three standard axioms. Until now, the second check only replayed the proof through the kernel, and took the statement and the axioms from the first process. It takes a few seconds more for each proved contract.
+
 ## 0.2.2
 
 Fixes that make `ratsol` safer to run on a project that someone else wrote, and that make every installation of one version the same. No feature is added.
