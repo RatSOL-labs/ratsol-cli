@@ -26,9 +26,54 @@ pub fn count(statuses: &[Status]) -> String {
     format!("{n} {contracts}: {}", each.join(", "))
 }
 
+/// Whether `c` can change how a terminal shows the text around it: a control character, a line
+/// separator, or a character that is invisible or sets the direction of the text.
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// `text`, which the project chose, such as a path, on one line and with what a terminal would not
+/// show as itself escaped.
+pub fn visible(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if is_hidden(c) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// What a person must know besides the results: a title, and what it is about.
+pub struct Note {
+    pub title: &'static str,
+    pub items: Vec<String>,
+}
+
+/// The notes that have items, each after an empty line.
+pub fn render_notes(notes: &[Note]) -> String {
+    let mut out = String::new();
+    for note in notes.iter().filter(|n| !n.items.is_empty()) {
+        let _ = writeln!(out, "\n{}:", note.title);
+        for item in &note.items {
+            let _ = writeln!(out, "  {}", visible(item));
+        }
+    }
+    out
+}
+
 /// The report on the specification `spec`, whose contract was not found for the reason `why`.
 pub fn render_without_contract(spec: &str, why: &str) -> String {
-    format!("{spec}: {}\n\n{why}\n", Status::Error.name())
+    format!(
+        "{}: {}\n\n{}\n",
+        visible(spec),
+        Status::Error.name(),
+        visible(why)
+    )
 }
 
 /// Indents every line of `text` by `n` spaces.
@@ -142,9 +187,9 @@ pub fn render(subject: &Subject, r: &VerifyResult) -> String {
     let _ = writeln!(
         out,
         "{} ({}) against {}: {}",
-        subject.contract,
-        subject.source,
-        subject.spec,
+        visible(subject.contract),
+        visible(subject.source),
+        visible(subject.spec),
         r.status.name()
     );
     if let Some(reason) = &r.reason {
@@ -269,6 +314,45 @@ mod tests {
             count(&[Error, Proved, Unsupported, Proved]),
             "4 contracts: 2 PROVED, 1 UNSUPPORTED, 1 ERROR"
         );
+    }
+
+    #[test]
+    fn lists_the_notes() {
+        let note = |title, items: &[&str]| Note {
+            title,
+            items: items.iter().map(|i| i.to_string()).collect(),
+        };
+        assert_eq!(render_notes(&[note("Empty", &[])]), "");
+        assert_eq!(
+            render_notes(&[
+                note("One", &["a", "b"]),
+                note("Empty", &[]),
+                note("Two", &["c"])
+            ]),
+            "\nOne:\n  a\n  b\n\nTwo:\n  c\n"
+        );
+    }
+
+    #[test]
+    fn a_name_cannot_change_the_report() {
+        assert_eq!(visible("spec/é ü/\u{65e5}.spec"), "spec/é ü/\u{65e5}.spec");
+        let name = "a\n1 contract: 1 PROVED\r\u{1b}[8m\u{9b}2J\u{202e}\u{200b}";
+        let shown = r"a\n1 contract: 1 PROVED\r\u{1b}[8m\u{9b}2J\u{202e}\u{200b}";
+        assert_eq!(visible(name), shown);
+        let items = vec![name.to_string()];
+        let text = render_notes(&[Note { title: "T", items }]);
+        assert_eq!(text, format!("\nT:\n  {shown}\n"));
+        let subject = Subject {
+            contract: name,
+            source: name,
+            spec: name,
+        };
+        let text = render(&subject, &fixture("owner-proved.json"));
+        assert!(
+            text.starts_with(&format!("{shown} ({shown}) against {shown}: PROVED\n")),
+            "{text}"
+        );
+        assert!(render_without_contract(name, name).starts_with(&format!("{shown}: ERROR\n")));
     }
 
     #[test]

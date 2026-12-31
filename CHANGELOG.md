@@ -7,6 +7,24 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - a patch release, such as 0.1.1, only fixes: what worked before works the same way;
 - a minor release, such as 0.2.0, adds features, and may need changes to specifications, commands or programs that read the JSON output. Its notes say which.
 
+## 0.2.2
+
+Fixes that make `ratsol` safer to run on a project that someone else wrote, and that make every installation of one version the same. No feature is added.
+
+**Upgrade before you run `ratsol spec new` in a project you do not trust.** Until 0.2.1, the project's `ratsol.toml` could make it create a file outside the project. If you verified such a project, run `ratsol verify` again and read the lists after the results: they name what the project's settings left out.
+
+To upgrade, run `cargo install` with the tag of this release, then `ratsol setup`. Commands, `ratsol.toml` files, exit codes and the form of the JSON output are the same, except that `ratsol spec new` refuses a path outside the project or without `.spec`, and that a contract name that `ratsol` did not see twice before can now be an `ERROR`.
+
+### Fixed
+
+- `ratsol spec new` writes only inside the project, and only a file that ends in `.spec`. The `spec` paths of `ratsol.toml` could make it create a file with another name or in another directory, also through a symbolic link. It now stops with an error before it creates anything. `ratsol verify` still reads a specification outside the project; to start one there, write the file yourself.
+- `ratsol verify` in a project names every specification that it did not verify. With a `[[contract]]` entry in `ratsol.toml`, only the listed contracts are verified, and one that was left out appeared nowhere, although it had a specification. Specifications in a directory inside `spec`, and those elsewhere in the project when `ratsol.toml` names another directory, are listed too. So is each contract whose entry gives a specification at another place than the usual one. The lists are in the report and on stderr; with `--json`, only on stderr. The exit code and the JSON do not change.
+- `ratsol verify` in a project finds a contract that follows a `//` comment ended by a carriage return, where `solc` ends the comment too. Such a contract was not seen, so another one with its name was verified in its place. Now that is the error for a name that several files declare.
+- `ratsol verify` in a project names every other contract of the project that has the name of a verified one, except those of dependencies in `lib` and `node_modules`. A contract was passed over without a word outside `src`, in a directory that `libs` lists, in a hidden or linked directory, and in a `.t.sol` or `.s.sol` file, and so was one that is not the `source` of its `[[contract]]` entry. Linked directories outside the project are not searched, but those in `src` are named. The lists are in the report and on stderr; with `--json`, only on stderr. The exit code and the JSON do not change.
+- `ratsol verify` in a project says so when `src` in `ratsol.toml` is another directory than the one Foundry takes the contracts from, and names both. The contracts that people deploy could be outside the directory that was looked in. This changes neither the exit code nor the JSON.
+- The report escapes control and invisible characters in the names of contracts and in the paths of sources and specifications, which could hide or imitate parts of it on a terminal.
+- `ratsol setup` always builds the core with the same C code for keccak256 and SHA-256. The code is now part of the fork of EVMYulLean that the core uses, at `ratsol-v0.8`, and was read before it was added. The build of 0.1.0, 0.2.0 and 0.2.1 downloads it from two other repositories at their latest commit, so two installations of the same version can have different code, and a new installation of these versions still does this. Nothing harmful was found in either repository, and results do not change: the code added is the latest of both as of 2026-12-31.
+
 ## 0.2.1
 
 Fixes for wrong results that a security review of 0.2.0 found. No feature is added.

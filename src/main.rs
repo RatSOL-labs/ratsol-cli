@@ -19,6 +19,7 @@ mod setup;
 mod solc;
 mod sources;
 mod spec_new;
+mod specs;
 mod verify;
 
 use paths::{Home, variable};
@@ -84,7 +85,8 @@ enum SpecCommand {
     /// Compiles the contract with the pinned solc and asks the Lean core, both found as `ratsol
     /// verify` finds them, for a skeleton: a block for every function a call reaches by selector,
     /// public getters included, each with a TODO comment in place of its clauses. Never overwrites
-    /// a file. Exits with 0 if the file was written and with 1 otherwise.
+    /// a file, and writes only a .spec file inside the project. Exits with 0 if the file was written
+    /// and with 1 otherwise.
     New(SpecNewArgs),
 }
 
@@ -122,7 +124,10 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
             (project, listed)
         }
     };
-    let from_root = project.spec_of(&args.contract, given.as_deref());
+    let from_root = spec_new::destination(
+        &project.root,
+        &project.spec_of(&args.contract, given.as_deref()),
+    )?;
     let path = if project.root == dir {
         from_root
     } else {

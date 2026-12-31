@@ -1,11 +1,12 @@
 //! `ratsol spec new`: a skeleton specification for a contract.
 //!
 //! The Lean core writes the text, from solc's output for the contract. This module writes it
-//! to the specification's file, never over one that is there.
+//! to the specification's file, never over one that is there and never outside the project, whose
+//! `ratsol.toml` says where that file is.
 
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -15,6 +16,54 @@ fn exists(path: &Path) -> String {
         "{} exists, and ratsol spec new does not overwrite a file",
         path.display()
     )
+}
+
+/// The path that `path`, given from the directory `root`, leads to: absolute and without links or
+/// `..`. What does not exist yet is kept as written. A `..` after a link is resolved as the system
+/// does, from where the link leads.
+fn followed(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let cannot =
+        |at: &Path, e| format!("cannot follow {} to {}: {e}", path.display(), at.display());
+    let mut out = std::fs::canonicalize(root).map_err(|e| cannot(root, e))?;
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => {
+                out.push(c);
+                match out.symlink_metadata() {
+                    // this fails for a broken link
+                    Ok(_) => out = std::fs::canonicalize(&out).map_err(|e| cannot(&out, e))?,
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(cannot(&out, e)),
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Where to write the specification `spec` of the project in `root`: its path from the root, without
+/// links or `..`. Fails if that is outside the project or not a `.spec` file. Creates nothing.
+pub fn destination(root: &Path, spec: &Path) -> Result<PathBuf, String> {
+    let path = followed(root, spec)?;
+    let root = followed(root, Path::new(""))?;
+    let Ok(inside) = path.strip_prefix(&root) else {
+        return Err(format!(
+            "{} is outside the project ({}), and ratsol spec new only writes inside it",
+            spec.display(),
+            root.display()
+        ));
+    };
+    if inside.extension().is_none_or(|e| e != "spec") {
+        return Err(format!(
+            "{} is not a .spec file, and ratsol spec new writes no other",
+            spec.display()
+        ));
+    }
+    Ok(inside.to_path_buf())
 }
 
 /// Fails if there is something at `path`, a broken link included.
@@ -85,6 +134,97 @@ mod tests {
         assert!(check_free(&path).unwrap_err().contains("exists"));
         assert!(write_new(&path, "second").unwrap_err().contains("exists"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+    }
+
+    /// A directory with an empty project `p` and a directory `out` next to it.
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("p");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(dir.path().join("out")).unwrap();
+        (dir, root)
+    }
+
+    #[test]
+    fn writes_inside_the_project() {
+        let (_dir, root) = project();
+        std::fs::create_dir_all(root.join("real/deep")).unwrap();
+        std::os::unix::fs::symlink("real/deep", root.join("link")).unwrap();
+        let absolute = root.join("spec/C.spec");
+        for (spec, to) in [
+            ("spec/C.spec", "spec/C.spec"),
+            ("C.spec", "C.spec"),
+            ("./new/../spec/C.spec", "spec/C.spec"),
+            ("../p/spec/C.spec", "spec/C.spec"),
+            (absolute.to_str().unwrap(), "spec/C.spec"),
+            ("link/C.spec", "real/deep/C.spec"),
+            // `..` is the parent of the directory the link leads to
+            ("link/../C.spec", "real/C.spec"),
+        ] {
+            assert_eq!(destination(&root, Path::new(spec)), Ok(to.into()), "{spec}");
+        }
+        // the project itself may be reached through a link
+        let other = root.with_file_name("q");
+        std::os::unix::fs::symlink(&root, &other).unwrap();
+        for spec in [other.join("C.spec"), root.join("C.spec")] {
+            assert_eq!(destination(&other, &spec), Ok("C.spec".into()));
+        }
+    }
+
+    #[test]
+    fn writes_nowhere_else() {
+        let (dir, root) = project();
+        let link = |to: &Path, name: &str| std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+        let out = dir.path().join("out");
+        std::fs::create_dir(out.join("deep")).unwrap();
+        std::fs::write(out.join("there.spec"), "").unwrap();
+        link(&out, "link");
+        link(Path::new("link"), "link2");
+        link(&out.join("deep"), "deep");
+        link(&out.join("there.spec"), "there.spec");
+        let absolute = out.join("C.spec");
+        for spec in [
+            absolute.to_str().unwrap(),
+            "../out/C.spec",
+            "../C.spec",
+            "new/../../C.spec",
+            // a name that only starts like the project's
+            "../p2/C.spec",
+            "link/C.spec",
+            "link/new/C.spec",
+            "link2/C.spec",
+            // by name alone, this one is in the project
+            "deep/../C.spec",
+            "there.spec",
+        ] {
+            let err = destination(&root, Path::new(spec)).unwrap_err();
+            assert!(err.contains("is outside the project"), "{spec}: {err}");
+        }
+        link(&out.join("gone"), "broken");
+        link(&out.join("gone.spec"), "broken.spec");
+        link(Path::new("loop"), "loop");
+        for spec in ["broken/C.spec", "broken.spec", "loop/C.spec"] {
+            let err = destination(&root, Path::new(spec)).unwrap_err();
+            assert!(err.starts_with("cannot follow "), "{spec}: {err}");
+        }
+    }
+
+    #[test]
+    fn writes_only_spec_files() {
+        let (_dir, root) = project();
+        for spec in [
+            ".envrc",
+            "C",
+            "C.spec.sh",
+            ".spec",
+            "C.SPEC",
+            "a.spec/..",
+            "C.spec/x",
+            "",
+        ] {
+            let err = destination(&root, Path::new(spec)).unwrap_err();
+            assert!(err.contains("is not a .spec file"), "{spec}: {err}");
+        }
     }
 
     #[test]

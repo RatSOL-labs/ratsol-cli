@@ -4,6 +4,7 @@
 //! `foundry.toml`. Paths in both files are relative to it, and solc names the sources by their paths
 //! from it, as `forge build` does.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
@@ -11,9 +12,13 @@ use serde::Deserialize;
 use crate::foundry::{self, Profile};
 use crate::solc::Settings;
 use crate::sources::{self, Declared, plain};
+use crate::specs::{self, Found};
 
 /// The name of ratsol's own file.
 const FILE: &str = "ratsol.toml";
+
+/// Where the specifications are if `ratsol.toml` does not say.
+const SPEC: &str = "spec";
 
 /// `ratsol.toml`. An unknown key is an error.
 #[derive(Debug, Default, Deserialize)]
@@ -49,6 +54,16 @@ struct Entry {
     spec: Option<PathBuf>,
 }
 
+/// A contract that is not verified, though one of the same name is.
+#[derive(Debug, PartialEq)]
+pub struct Namesake {
+    pub contract: String,
+    /// The file of the one that is verified, from the root.
+    pub verified: PathBuf,
+    /// The file of the one that is not, from the root.
+    pub other: PathBuf,
+}
+
 /// A contract to verify, or a specification whose contract cannot be found.
 #[derive(Debug, PartialEq)]
 pub struct Target {
@@ -63,6 +78,8 @@ pub struct Target {
 pub struct Project {
     pub root: PathBuf,
     src: PathBuf,
+    /// The directory that Foundry takes the contracts from, if `ratsol.toml` sets `src`.
+    foundry_src: Option<PathBuf>,
     spec: PathBuf,
     libs: Vec<PathBuf>,
     entries: Vec<Entry>,
@@ -110,7 +127,8 @@ impl Project {
         Project {
             root: dir.to_path_buf(),
             src: "src".into(),
-            spec: "spec".into(),
+            foundry_src: None,
+            spec: SPEC.into(),
             libs: vec!["lib".into()],
             entries: Vec::new(),
             settings: Ok(Settings::default()),
@@ -127,10 +145,16 @@ impl Project {
         forge: Option<&Path>,
     ) -> Result<Project, String> {
         let mut project = Project::none(root);
+        // as for Foundry, `contracts` if that is there and `src` is not
+        let mut foundry_src = PathBuf::from("src");
+        if !root.join("src").exists() && root.join("contracts").exists() {
+            foundry_src = "contracts".into();
+        }
         if let Some(text) = read_optional(&root.join(foundry::FILE))? {
             let profile = Profile::read(&text, profile)?;
             if let Some(src) = profile.src()? {
-                project.src = src;
+                project.src = src.clone();
+                foundry_src = src;
             }
             project.libs = profile.libs()?;
             let remappings = match forge {
@@ -145,6 +169,7 @@ impl Project {
             let config: Config = toml::from_str(&text).map_err(|e| format!("{FILE}: {e}"))?;
             if let Some(src) = config.project.src {
                 project.src = src;
+                project.foundry_src = Some(foundry_src);
             }
             if let Some(spec) = config.project.spec {
                 project.spec = spec;
@@ -299,6 +324,93 @@ impl Project {
             })
             .filter(|d| !self.root.join(self.conventional_spec(&d.name)).is_file())
             .collect()
+    }
+
+    /// The directory that Foundry takes the contracts from, if it is there and is another one than
+    /// `src`, which then comes first.
+    pub fn other_src(&self) -> Option<(&Path, &Path)> {
+        let foundry = self.foundry_src.as_deref()?;
+        let path = |dir: &Path| self.root.join(dir);
+        let is_other =
+            path(foundry).is_dir() && !specs::same_file(&path(&self.src), &path(foundry));
+        is_other.then_some((&self.src, foundry))
+    }
+
+    /// The contracts of the project that are not in `targets` but have the name of one that is,
+    /// whether or not they are among `declared`, and the directories where there may be more.
+    pub fn namesakes(
+        &self,
+        declared: &[Declared],
+        targets: &[Target],
+    ) -> (Vec<Namesake>, Vec<PathBuf>) {
+        let verified: Vec<_> = targets
+            .iter()
+            .filter_map(|t| Some((&*t.contract, t.source.as_deref().ok()?)))
+            .collect();
+        if verified.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let names: HashSet<_> = verified.iter().map(|(name, _)| *name).collect();
+        let srcs: Vec<_> = [Some(&*self.src), self.foundry_src.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let left_out = sources::left_out(&self.root, &srcs, &names, declared);
+        // The same file behind a link is another source: its imports may lead elsewhere. But the
+        // case of a path does not matter if both ways to write it lead to the same file.
+        let same = |a: &Path, b: &Path| {
+            let path = |p: &Path| resolved(&self.root.join(p));
+            path(a) == path(b)
+                || path(a)
+                    .as_os_str()
+                    .eq_ignore_ascii_case(path(b).as_os_str())
+                    && specs::same_file(&path(a), &path(b))
+        };
+        let mut found = Vec::new();
+        for other in declared.iter().chain(&left_out.contracts) {
+            let mut of_name = verified.iter().filter(|(name, _)| *name == other.name);
+            let Some((_, first)) = of_name.clone().next() else {
+                continue;
+            };
+            if !of_name.any(|(_, source)| same(source, &other.source)) {
+                found.push(Namesake {
+                    contract: other.name.clone(),
+                    verified: first.to_path_buf(),
+                    other: other.source.clone(),
+                });
+            }
+        }
+        found.sort_by(|a, b| (&a.contract, &a.other).cmp(&(&b.contract, &b.other)));
+        (found, left_out.unsearched)
+    }
+
+    /// The specifications that none of `targets` is verified against, and the directories where
+    /// there may be more. They are looked for in the whole project, since `ratsol.toml` may name
+    /// another directory than the one that has them.
+    ///
+    /// A link to a specification that is verified for another contract is one of them.
+    pub fn skipped(&self, targets: &[Target]) -> Found {
+        let mut found = specs::find(&self.root, &[&self.spec, Path::new(SPEC)]);
+        found.specs.retain(|spec| {
+            let path = self.root.join(spec);
+            !targets.iter().any(|t| {
+                let used = self.root.join(&t.spec);
+                specs::same_place(&path, &used)
+                    || specs::same_file(&path, &used)
+                        && path.file_stem() == Some(t.contract.as_ref())
+            })
+        });
+        found
+    }
+
+    /// Where the specification of `contract` is by convention, from the root, if that is not the
+    /// file `spec`.
+    pub fn usual_spec(&self, contract: &str, spec: &Path) -> Option<PathBuf> {
+        let usual = self.conventional_spec(contract);
+        let path = |p: &Path| resolved(&self.root.join(p));
+        let same = path(&usual) == path(spec)
+            || specs::same_file(&self.root.join(&usual), &self.root.join(spec));
+        (!same).then_some(usual)
     }
 }
 
@@ -464,6 +576,261 @@ mod tests {
         // the other D
         assert_eq!(unspecified, ["D"]);
         assert_eq!(project.spec_of("A", None), Path::new("spec/a/A.spec"));
+    }
+
+    /// The specifications of the project in `dir` that are not verified, and the contracts that are
+    /// verified against one at another place than usual.
+    fn notes(dir: &TempDir) -> (Vec<String>, Vec<String>) {
+        let (targets, _) = plan(dir);
+        let project = read(dir).unwrap();
+        let skipped = project.skipped(&targets).specs;
+        let moved = targets
+            .iter()
+            .filter(|t| project.usual_spec(&t.contract, &t.spec).is_some());
+        (
+            skipped.iter().map(|p| p.display().to_string()).collect(),
+            moved.map(|t| t.contract.clone()).collect(),
+        )
+    }
+
+    #[test]
+    fn finds_the_specifications_that_are_not_verified() {
+        let entry = |rest: &str| format!("[[contract]]\nname = \"A\"\n{rest}\n");
+        let moved = "[project]\nspec = \"weak\"\n";
+        // ratsol.toml, what is not verified, and what is verified against another file than usual
+        let cases: &[(String, &[&str], &[&str])] = &[
+            (String::new(), &["spec/a/A.spec"], &[]),
+            (entry(""), &["spec/B.spec", "spec/a/A.spec"], &[]),
+            (entry("[[contract]]\nname = \"B\""), &["spec/a/A.spec"], &[]),
+            (
+                entry("spec = \"./spec/../spec/A.spec\""),
+                &["spec/B.spec", "spec/a/A.spec"],
+                &[],
+            ),
+            (
+                entry("spec = \"spec/a/A.spec\""),
+                &["spec/A.spec", "spec/B.spec"],
+                &["A"],
+            ),
+            (
+                entry("source = \"src/more/A.sol\"\nspec = \"weak/A.spec\""),
+                &["spec/A.spec", "spec/B.spec", "spec/a/A.spec"],
+                &["A"],
+            ),
+            (
+                moved.into(),
+                &["spec/A.spec", "spec/B.spec", "spec/a/A.spec"],
+                &[],
+            ),
+            (
+                format!("{moved}{}", entry("spec = \"spec/A.spec\"")),
+                &["spec/B.spec", "spec/a/A.spec", "weak/A.spec"],
+                &["A"],
+            ),
+            (
+                entry("spec = \"gone/A.spec\""),
+                &["spec/A.spec", "spec/B.spec", "spec/a/A.spec"],
+                &["A"],
+            ),
+        ];
+        for (config, skipped, moved) in cases {
+            let dir = dir(&[
+                ("ratsol.toml", config),
+                ("src/A.sol", "contract A {} contract B {}"),
+                ("src/more/A.sol", "contract A {}"),
+                ("spec/A.spec", ""),
+                ("spec/B.spec", ""),
+                ("spec/a/A.spec", ""),
+                ("weak/A.spec", ""),
+            ]);
+            let found = notes(&dir);
+            assert_eq!(found.0, *skipped, "{config}");
+            assert_eq!(found.1, *moved, "{config}");
+        }
+    }
+
+    /// The contracts of the project in `dir` that are not verified but have the name of one that is.
+    fn namesakes(dir: &TempDir) -> Vec<String> {
+        let project = read(dir).unwrap();
+        let declared = project.declared().unwrap();
+        let targets = project.targets(&declared).unwrap();
+        let (found, unsearched) = project.namesakes(&declared, &targets);
+        assert!(unsearched.is_empty());
+        found
+            .iter()
+            .map(|n| {
+                assert_eq!(n.contract, "A");
+                format!("{}, not {}", n.verified.display(), n.other.display())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn finds_the_contracts_that_share_a_name() {
+        let libs = "[profile.default]\nlibs = [\"src/core\"]\n";
+        let entry = |source: &str| format!("[[contract]]\nname = \"A\"\nsource = \"{source}\"\n");
+        let src = |dir: &str| format!("[project]\nsrc = \"{dir}\"\n");
+        let both = entry("src/A.sol") + &entry("./src/core/A.sol");
+        // foundry.toml, ratsol.toml, and what is found
+        let cases: &[(&str, String, &[&str])] = &[
+            // both are declared, which is an error for A
+            ("", String::new(), &[]),
+            (
+                "",
+                entry("src/A.sol"),
+                &["src/A.sol, not d/A.sol", "src/A.sol, not src/core/A.sol"],
+            ),
+            (
+                "",
+                entry("src/x/../core/A.sol"),
+                &[
+                    "src/core/A.sol, not d/A.sol",
+                    "src/core/A.sol, not src/A.sol",
+                ],
+            ),
+            ("", both.clone(), &["src/A.sol, not d/A.sol"]),
+            (
+                libs,
+                String::new(),
+                &["src/A.sol, not d/A.sol", "src/A.sol, not src/core/A.sol"],
+            ),
+            (
+                libs,
+                entry("src/core/A.sol"),
+                &[
+                    "src/core/A.sol, not d/A.sol",
+                    "src/core/A.sol, not src/A.sol",
+                ],
+            ),
+            (libs, both, &["src/A.sol, not d/A.sol"]),
+            // another contract is listed, so A is not verified at all
+            (libs, "[[contract]]\nname = \"B\"\n".into(), &[]),
+            // the one that is verified is outside src
+            (
+                "",
+                entry("d/A.sol"),
+                &["d/A.sol, not src/A.sol", "d/A.sol, not src/core/A.sol"],
+            ),
+            // src leaves the other ones out
+            (
+                "",
+                src("d"),
+                &["d/A.sol, not src/A.sol", "d/A.sol, not src/core/A.sol"],
+            ),
+            (
+                "",
+                src("src/core"),
+                &[
+                    "src/core/A.sol, not d/A.sol",
+                    "src/core/A.sol, not src/A.sol",
+                ],
+            ),
+            (
+                "[profile.default]\nsrc = \"d\"\n",
+                String::new(),
+                &["d/A.sol, not src/A.sol", "d/A.sol, not src/core/A.sol"],
+            ),
+        ];
+        for (foundry, config, found) in cases {
+            let dir = dir(&[
+                ("foundry.toml", foundry),
+                ("ratsol.toml", config),
+                ("src/A.sol", "contract A {} contract B {}"),
+                ("src/core/A.sol", "contract A {} contract C {}"),
+                ("src/core/C.sol", "contract C {} interface B {}"),
+                ("d/A.sol", "contract A {}"),
+                ("spec/A.spec", ""),
+                ("spec/B.spec", ""),
+            ]);
+            assert_eq!(namesakes(&dir), *found, "{foundry}{config}");
+        }
+    }
+
+    #[test]
+    fn finds_another_source_directory_than_foundrys() {
+        let other = |foundry: Option<&str>, src: &str, profile: Option<&str>| {
+            let config = format!("[project]\nsrc = \"{src}\"\n");
+            let mut files = vec![
+                ("ratsol.toml", &*config),
+                ("src/d/A.sol", ""),
+                ("contracts/A.sol", ""),
+            ];
+            files.extend(foundry.map(|text| ("foundry.toml", text)));
+            let dir = dir(&files);
+            let project = Project::read(dir.path(), profile, None).unwrap();
+            let text = |p: &Path| p.display().to_string();
+            project.other_src().map(|(a, b)| (text(a), text(b)))
+        };
+        let found = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
+        for src in ["src", "./src/", "src/d/..", "src/../src"] {
+            assert_eq!(other(None, src, None), None, "{src}");
+            assert_eq!(other(Some(""), src, None), None, "{src}");
+        }
+        for src in ["src/d", ".", "contracts", "gone", ".."] {
+            assert_eq!(other(None, src, None), found(src, "src"), "{src}");
+            assert_eq!(other(Some(""), src, None), found(src, "src"), "{src}");
+        }
+        let foundry = "[profile.default]\nsrc = \"contracts\"\n[profile.ci]\nsrc = \"src\"\n\
+                       [profile.gone]\nsrc = \"gone\"\n";
+        let other = |src: &str, profile| other(Some(foundry), src, profile);
+        assert_eq!(other("contracts", None), None);
+        assert_eq!(other("src", None), found("src", "contracts"));
+        assert_eq!(other("src", Some("ci")), None);
+        assert_eq!(other("contracts", Some("ci")), found("contracts", "src"));
+        // there is nothing in a directory that is not there
+        assert_eq!(other("src", Some("gone")), None);
+        // without `src`, Foundry takes `contracts`
+        let other = |foundry: &str, config: &str| {
+            let dir = dir(&[
+                ("ratsol.toml", config),
+                ("foundry.toml", foundry),
+                ("contracts/d/A.sol", ""),
+            ]);
+            let project = read(&dir).unwrap();
+            project.other_src().map(|(_, b)| b.display().to_string())
+        };
+        let decoy = "[project]\nsrc = \"contracts/d\"\n";
+        assert_eq!(other("", decoy), Some("contracts".into()));
+        assert_eq!(other("[profile.default]\nsrc = \"src\"\n", decoy), None);
+        assert_eq!(other("", "[project]\nsrc = \"contracts\"\n"), None);
+        // ratsol.toml sets no directory
+        assert_eq!(other("", ""), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_source_behind_a_link_is_another_one() {
+        // from src/x, the imports of src/a/A.sol lead elsewhere
+        let config = "[[contract]]\nname = \"A\"\nsource = \"src/x/y/A.sol\"\n";
+        let dir = dir(&[
+            ("ratsol.toml", config),
+            ("src/a/A.sol", "import \"../B.sol\"; contract A {}"),
+            ("src/x/B.sol", ""),
+        ]);
+        std::os::unix::fs::symlink("../a", dir.path().join("src/x/y")).unwrap();
+        assert_eq!(namesakes(&dir), ["src/x/y/A.sol, not src/a/A.sol"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_does_not_hide_a_specification() {
+        use std::os::unix::fs::symlink;
+        let listed = "[[contract]]\nname = \"A\"\n";
+        let dir = dir(&[
+            ("ratsol.toml", listed),
+            ("src/A.sol", "contract A {} contract B {}"),
+            ("audit/A.spec", ""),
+            ("spec/notes.md", ""),
+        ]);
+        symlink("../audit/A.spec", dir.path().join("spec/A.spec")).unwrap();
+        assert_eq!(notes(&dir), (vec![], vec![]));
+        // the same file as the one that is listed
+        let config = format!("{listed}spec = \"audit/A.spec\"\n");
+        std::fs::write(dir.path().join(FILE), config).unwrap();
+        assert_eq!(notes(&dir), (vec![], vec![]));
+        // B is not verified, though the file its specification leads to is
+        symlink("A.spec", dir.path().join("spec/B.spec")).unwrap();
+        assert_eq!(notes(&dir), (vec!["spec/B.spec".into()], vec![]));
     }
 
     #[test]
