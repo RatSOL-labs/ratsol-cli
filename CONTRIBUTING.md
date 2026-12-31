@@ -2,7 +2,7 @@
 
 Thank you for helping. Contributions to RatSOL fix problems: you pick an open issue and send a pull request that resolves it. New features are planned and written by the maintainer.
 
-This guide covers every repository of RatSOL. Each of the others adds how to build and test it: [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/CONTRIBUTING.md), [`ratsol-examples`](https://github.com/RatSOL-labs/ratsol-examples/blob/main/CONTRIBUTING.md) and [`ratsol-web`](https://github.com/RatSOL-labs/ratsol-web/blob/main/CONTRIBUTING.md).
+This guide covers this repository and three others. Each of those adds how to build and test it: [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/CONTRIBUTING.md), [`ratsol-examples`](https://github.com/RatSOL-labs/ratsol-examples/blob/main/CONTRIBUTING.md) and [`ratsol-web`](https://github.com/RatSOL-labs/ratsol-web/blob/main/CONTRIBUTING.md). The maintainer makes the changes to [`EVMYulLean`](https://github.com/RatSOL-labs/EVMYulLean), RatSOL's fork of the EVM semantics: open an issue if you find a problem in it.
 
 ## Reporting a problem
 
@@ -23,7 +23,7 @@ If the right fix is not clear, describe your plan in the issue before you write 
 ## What a pull request needs
 
 - **An issue.** Write `Fixes #12`, or `Fixes RatSOL-labs/ratsol-cli#12` in another repository.
-- **A test** that fails without the fix and passes with it.
+- **A test** that fails without the fix and passes with it. The website has no tests: describe what you checked instead.
 - **One fix.** Leave out refactoring, reformatting and anything else the issue does not need.
 - **No new feature.** Propose it in an issue instead.
 - **English**, in the code, the commit messages and the description.

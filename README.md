@@ -249,7 +249,7 @@ To move to another version of the core, change `COMMIT` in `src/lean_core.rs` to
 
 ## Contributing
 
-Fixes for open issues are welcome in every repository of RatSOL: see [CONTRIBUTING.md](CONTRIBUTING.md). Report a wrong `PROVED` or a security problem privately, as [SECURITY.md](SECURITY.md) says.
+Fixes for open issues are welcome, here and in `ratsol-lean`, `ratsol-examples` and `ratsol-web`: see [CONTRIBUTING.md](CONTRIBUTING.md). Report a wrong `PROVED` or a security problem privately, as [SECURITY.md](SECURITY.md) says.
 
 ## License
 

@@ -1,5 +1,7 @@
 Fixes #
 
+<!-- A correction of the documentation needs no issue and no test: remove what does not apply. -->
+
 ## What was wrong, and how this fixes it
 
 
