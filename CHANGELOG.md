@@ -7,7 +7,11 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - a patch release, such as 0.1.1, only fixes: what worked before works the same way;
 - a minor release, such as 0.2.0, adds features, and may need changes to specifications, commands or programs that read the JSON output. Its notes say which.
 
-## Unreleased
+## 0.2.3
+
+A fix from the security review of 0.2.0: `ratsol` relies less on the library of the SMT solver cvc5, which Lean loads to find proofs. No feature is added.
+
+To upgrade, run `cargo install` with the tag of this release, then `ratsol setup`. Specifications, commands, `ratsol.toml` files, exit codes and the form of the JSON output are the same. There is no sign that the library was ever changed, so this fix is no reason to verify again.
 
 ### Fixed
 
