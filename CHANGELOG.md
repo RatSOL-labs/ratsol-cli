@@ -7,6 +7,36 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - a patch release, such as 0.1.1, only fixes: what worked before works the same way;
 - a minor release, such as 0.2.0, adds features, and may need changes to specifications, commands or programs that read the JSON output. Its notes say which.
 
+## 0.2.1
+
+Fixes for wrong results that a security review of 0.2.0 found. No feature is added.
+
+**Verify again what you verified with 0.1.0 or 0.2.0** if the contract has inline assembly, or if its specification reads a `private` variable of a base contract. This matters most if someone you do not trust wrote the contract: 0.2.0 could report `PROVED` for a contract that breaks its specification.
+
+To upgrade, run `cargo install` with the tag of this release, then `ratsol setup`. Commands, `ratsol.toml` files and the form of the JSON output are the same. Some contracts that were `PROVED` are now `UNSUPPORTED`, since the proof did not cover all that they can do. A specification that names a parameter or a constant in one of the ways below is now an `ERROR`.
+
+### Fixed
+
+- **A wrong `PROVED`.** Inline assembly could make a contract read calldata after a function's arguments, or an argument that is not a value of its type. The proof did not cover such calls, so a function that was proved to always revert could succeed for a caller who sent more bytes. These contracts are now `UNSUPPORTED`:
+  - inline assembly sets a calldata variable, such as `a.offset := 4`, `a.length := 1` or `s := 4`;
+  - the contract has inline assembly, and uses a function with a calldata parameter or return value as a function pointer;
+  - the contract has inline assembly, and the compiled code of a function reads calldata after its arguments, or at a position that `ratsol` cannot tell.
+
+  The reason names the variable or the function, with its file and line. As for `msg.data`, code in a base contract, a library or a free function counts, even if the contract does not call it. If you have a result for a contract with inline assembly, verify it again.
+- **A wrong `PROVED` for an invariant.** Whoever deploys a contract can send more bytes after the constructor's arguments. The deployed code is the same, but inline assembly in the constructor could read these bytes and break the invariant, and the proof did not cover such a deployment. If the specification has an invariant, these contracts are now `UNSUPPORTED`:
+  - the constructor can run inline assembly with `codesize` or `codecopy`;
+  - the constructor has parameters, and can run any inline assembly: the compiled code copies the added bytes to memory.
+
+  This includes assembly in modifiers, base contracts, initial values, libraries and functions that the constructor uses. Assembly that only other functions run is not affected. The reason names the assembly, with its file and line. If you have a result for a contract with an invariant and inline assembly in its constructor, verify it again.
+- **A wrong `PROVED` for a contract that deploys other code.** `return` in inline assembly in a constructor deploys the bytes it returns, in place of the code that was proved, and `stop` deploys no code. This gave a wrong result with or without an invariant. A contract is now `UNSUPPORTED` if its constructor can run one of them, also in a modifier, a base contract, an initial value, a library or a function that the constructor uses, even if calls use that function too. The same holds if the contract has inline assembly and its compiled constructor does not end by returning the contract's code. `return` and `stop` in functions that the constructor does not use are not affected. For this fix and the one above, a function counts as used if the constructor uses a function of the contract with the same name, such as an overload. If you have a result for a contract with inline assembly in its constructor, verify it again.
+- **A misleading `PROVED` for a constant's name.** A specification can read a `private` variable of a base contract. If the contract had a constant with the same name, such as `cap`, then `reverts_if n > cap` was about the variable, without a warning. This is now an `ERROR` that names both declarations. It covers constants of the contract, of its base contracts and of their files, also if imported under another name. For a member `x.y` of a struct, it also covers a library, contract, enum, imported file or other variable `x`. Rename one of the two or, if you mean the constant, write its value. A variable of the contract itself is not affected. If you have a result for a contract with such a name, verify it again.
+- **Swapped parameter names.** For `move(address from, address to)`, a specification could write `function move(address to, address from)`, and its clauses were about the wrong parameters. The same went for `function deposit(uint256 shares)`, for a contract with `deposit(uint256 assets) returns (uint256 shares)`. A parameter or return value with the name that another one of the function has in the contract is now an `ERROR`. Names that the contract does not use there are allowed, as before.
+- **A wrong `DISPROVED` for `returndatacopy`.** On chain, `returndatacopy` in inline assembly reverts if it reads past the end of the return data. Calls to other contracts are not supported, so there is no return data, and `returndatacopy(0, 0, 1)` always reverts. The core copied zeros and went on, so a contract that always reverts was `DISPROVED` for a specification that says so. A contract that uses `returndatacopy` is now `UNSUPPORTED`, also if only its constructor does, or a modifier, base contract, library or free function that it runs. This includes `returndatacopy(0, 0, returndatasize())`, which copies nothing and does not revert. The reason names the place.
+
+### Changed
+
+- The list of what a result relies on without proof says for every contract that the constructor returns the code that was proved. Before, only a specification with an invariant had this line. The form of the JSON output is the same.
+
 ## 0.2.0
 
 A larger part of Solidity: inheritance, structs, `immutable` variables, `receive` and `fallback`, several return values and `address(this)`. A specification can now also say which events a call emits.
