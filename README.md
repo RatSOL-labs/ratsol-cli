@@ -118,6 +118,11 @@ Not verified, without a specification:
 
 The contracts without a specification do not change the exit code. Foundry's tests and scripts (`.t.sol`, `.s.sol`), abstract contracts, interfaces and libraries are not among them. A specification whose contract no file in `src` declares, or several do, is an `ERROR`. If no contract has a specification, the command exits with 1.
 
+The report also lists what may be missing from it. The lists are on stderr too, for when the report goes to a file, and only there with `--json`. They do not change the exit code either:
+
+- the specifications that were not verified: every other `.spec` file in the specification directory, in `spec` and in the directories inside them, and those in the rest of the project that start with `spec <Name>`, except in `lib`, `node_modules` and `.git`. Such a contract may be missing from the `[[contract]]` entries of `ratsol.toml`;
+- the contracts verified against a specification that is not at the usual place, because their `[[contract]]` entry gives another.
+
 The contracts are compiled with the settings of `foundry.toml`, from `[profile.default]` and the profile that `$FOUNDRY_PROFILE` names, so that the Yul that is proved is the Yul `forge build` produces:
 
 | Key | Use |

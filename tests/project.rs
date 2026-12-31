@@ -126,6 +126,92 @@ fn a_misspelled_setting_is_an_error() {
     assert!(err.contains("unknown field `max_heartbeat`"), "{err}");
 }
 
+/// The notes on specifications hold whatever the results are, so these tests need no solc: without
+/// one, every result is an ERROR.
+fn verify_without_solc(cwd: &Path, args: &[&str]) -> Output {
+    let args = [args, &["--solc", "gone"]].concat();
+    verify(cwd, &args).output().unwrap()
+}
+
+#[test]
+fn a_specification_that_is_not_verified_is_named() {
+    let dir = project();
+    let notes = "Specifications that were not verified:\n  spec/Store.spec\n";
+    let config = "[[contract]]\nname = \"Best\"\n";
+    std::fs::write(dir.path().join("ratsol.toml"), config).unwrap();
+    let out = verify_without_solc(dir.path(), &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.ends_with(&format!("\n\n{notes}")), "{text}");
+    // also when the report goes to a file
+    assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+    // the format of the JSON has no place for it
+    let out = verify_without_solc(dir.path(), &["--json"]);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let schema = manifest_dir().join("schema/project-result.v1.schema.json");
+    let schema = serde_json::from_str(&std::fs::read_to_string(schema).unwrap()).unwrap();
+    jsonschema::validate(&schema, &json).unwrap();
+    assert_eq!(json["results"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        json["unspecified"],
+        json!([{ "source": "src/Store.sol", "name": "Free" }])
+    );
+}
+
+#[test]
+fn a_project_whose_specifications_are_all_verified_gets_no_note() {
+    let dir = project();
+    let all = "[[contract]]\nname = \"Store\"\n[[contract]]\nname = \"Best\"\n";
+    for config in ["", all] {
+        std::fs::write(dir.path().join("ratsol.toml"), config).unwrap();
+        for args in [&[][..], &["src/Best.sol"]] {
+            let out = verify_without_solc(dir.path(), args);
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(!text.to_lowercase().contains("specifications"), "{text}");
+            assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{config}");
+            let out = verify_without_solc(dir.path(), &[args, &["--json"]].concat());
+            assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{config}");
+        }
+    }
+}
+
+#[test]
+fn a_specification_at_another_place_is_named() {
+    let dir = project();
+    let write = |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
+    // the name of the directory would clear the terminal
+    std::fs::create_dir(dir.path().join("weak\u{1b}[2J")).unwrap();
+    write("weak\u{1b}[2J/Best.spec", "spec Best {\n}\n");
+    let config = r#"
+[[contract]]
+name = "Best"
+spec = "weak\u001b[2J/Best.spec"
+
+[[contract]]
+name = "Store"
+"#;
+    write("ratsol.toml", config);
+    let moved = "Verified against a specification that is not at the usual place:\n  \
+                 Best: weak\\u{1b}[2J/Best.spec, not spec/Best.spec\n";
+    let skipped = "Specifications that were not verified:\n  spec/Best.spec\n\n";
+    for (args, notes) in [
+        (&[][..], format!("{skipped}{moved}")),
+        (&["src/Best.sol"], moved.to_string()),
+    ] {
+        let out = verify_without_solc(dir.path(), args);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.ends_with(&notes), "{text}");
+        assert!(!text.contains('\u{1b}'), "{text}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+        let out = verify_without_solc(dir.path(), &[args, &["--json"]].concat());
+        assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+    }
+    // a specification that the command names is not a surprise
+    let args = ["src/Best.sol", "--spec", "spec/Best.spec", "--json"];
+    let out = verify_without_solc(dir.path(), &args);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+}
+
 #[test]
 #[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
 fn every_specified_contract_has_a_result() {
@@ -177,7 +263,8 @@ fn reports_only_the_listed_contracts() {
     let first = "Store (src/Store.sol) against spec/Store.spec: UNSUPPORTED\n";
     assert!(text.starts_with(first), "{text}");
     let last = "\n\n1 contract: 1 UNSUPPORTED\n\nNot verified, without a specification:\n  \
-                Free (src/Store.sol)\n";
+                Free (src/Store.sol)\n\nSpecifications that were not verified:\n  \
+                spec/Best.spec\n";
     assert!(text.ends_with(last), "{text}");
 }
 

@@ -12,6 +12,8 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 ### Fixed
 
 - `ratsol spec new` writes only inside the project, and only a file that ends in `.spec`. The `spec` paths of `ratsol.toml` could make it create a file with another name or in another directory, also through a symbolic link. It now stops with an error before it creates anything. `ratsol verify` still reads a specification outside the project; to start one there, write the file yourself.
+- `ratsol verify` in a project names every specification that it did not verify. With a `[[contract]]` entry in `ratsol.toml`, only the listed contracts are verified, and one that was left out appeared nowhere, although it had a specification. Specifications in a directory inside `spec`, and those elsewhere in the project when `ratsol.toml` names another directory, are listed too. So is each contract whose entry gives a specification at another place than the usual one. The lists are in the report and on stderr; with `--json`, only on stderr. The exit code and the JSON do not change.
+- The report escapes control and invisible characters in the names of contracts and in the paths of sources and specifications, which could hide or imitate parts of it on a terminal.
 
 ## 0.2.1
 
