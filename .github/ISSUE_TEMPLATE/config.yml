@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Wrong PROVED, or a security problem
+    url: https://github.com/RatSOL-labs/ratsol-cli/security/advisories/new
+    about: Report it privately. Please do not open an issue.
+  - name: How to contribute
+    url: https://github.com/RatSOL-labs/ratsol-cli/blob/main/CONTRIBUTING.md
+    about: Which issues you can work on, and what a pull request needs.

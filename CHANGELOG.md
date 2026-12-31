@@ -155,4 +155,4 @@ A proof is only as good as its specification: it says nothing about what the spe
 
 ### Reporting a problem
 
-Open an [issue](https://github.com/RatSOL-labs/ratsol-cli/issues/new/choose). A wrong result comes before everything else: a `PROVED` for a contract that breaks its specification, or a `DISPROVED` for one that meets it.
+Open an [issue](https://github.com/RatSOL-labs/ratsol-cli/issues/new/choose). A wrong result comes before everything else. Report a `PROVED` for a contract that breaks its specification, or a security problem, [privately](SECURITY.md) instead.

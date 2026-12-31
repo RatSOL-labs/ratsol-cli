@@ -247,6 +247,10 @@ The installation is tested on clean Linux and macOS runners, by `.github/workflo
 
 To move to another version of the core, change `COMMIT` in `src/lean_core.rs` to a commit on ratsol-lean's `main`.
 
+## Contributing
+
+Fixes for open issues are welcome in every repository of RatSOL: see [CONTRIBUTING.md](CONTRIBUTING.md). Report a wrong `PROVED` or a security problem privately, as [SECURITY.md](SECURITY.md) says.
+
 ## License
 
 [Apache License 2.0](LICENSE).
