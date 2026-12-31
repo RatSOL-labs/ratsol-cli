@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::sources::{plain, skip};
+use crate::sources::{is_foreign, plain, skip};
 
 /// The specification files in some directories, by path.
 #[derive(Debug, Default, PartialEq)]
@@ -74,12 +74,6 @@ fn holds_spec(path: &Path) -> bool {
     let mut text = Vec::new();
     let read = std::fs::File::open(path).and_then(|f| f.take(1 << 20).read_to_end(&mut text));
     read.is_err() || starts_as_spec(&text)
-}
-
-/// Whether the directory `dir`, from the root, is where Git or the usual package managers keep their
-/// files. These names are fixed: what `foundry.toml` calls a library could be anything.
-fn is_foreign(dir: &Path) -> bool {
-    dir == Path::new("lib") || dir.ends_with("node_modules") || dir.ends_with(".git")
 }
 
 /// The specification files of the project in `root`: every one in the directories `dirs`, where they
