@@ -15,7 +15,7 @@ pub struct Declared {
 }
 
 /// The end of the string or comment that starts at `i` in `text`, or `None` if none does.
-fn skip(text: &[u8], i: usize) -> Option<usize> {
+pub fn skip(text: &[u8], i: usize) -> Option<usize> {
     let rest = &text[i..];
     let find = |end: &[u8], from: usize| {
         rest[from..]

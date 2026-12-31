@@ -306,8 +306,8 @@ impl Project {
     }
 
     /// The specifications that none of `targets` is verified against, and the directories where
-    /// there may be more. They are looked for where the project has its specifications and, since
-    /// `ratsol.toml` may name another place, in the default directory.
+    /// there may be more. They are looked for in the whole project, since `ratsol.toml` may name
+    /// another directory than the one that has them.
     ///
     /// A link to a specification that is verified for another contract is one of them.
     pub fn skipped(&self, targets: &[Target]) -> Found {

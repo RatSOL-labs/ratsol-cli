@@ -1,6 +1,7 @@
 //! `ratsol verify`: compiling a contract, running the Lean core on it and reporting the result, for
 //! one source file or for every specified contract of a project.
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -333,14 +334,16 @@ fn spec_notes(project: &Project, targets: &[Target]) -> Vec<Note> {
     ]
 }
 
-/// Prints `notes` at the end of the report, or on stderr if the output is JSON, whose format has no
-/// place for them.
+/// Prints `notes` at the end of the report, unless the output is JSON, whose format has no place for
+/// them, and on stderr, so that they are seen when the output goes to a file. A terminal that shows
+/// both gets them once.
 fn print_notes(args: &VerifyArgs, notes: &[Note]) {
     let text = report::render_notes(notes);
-    if args.json {
-        eprint!("{}", text.trim_start());
-    } else {
+    if !args.json {
         print!("{text}");
+    }
+    if args.json || !(std::io::stdout().is_terminal() && std::io::stderr().is_terminal()) {
+        eprint!("{}", text.trim_start());
     }
 }
 
@@ -471,7 +474,7 @@ fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> 
             results.push((outcome.result.status, outcome.json()));
         }
     }
-    let mut notes = spec_notes(project, &targets);
+    let notes = spec_notes(project, &targets);
     if args.json {
         print_notes(args, &notes);
         let core = tools.ok().and_then(|t| lean_core::head(&t.lean_dir));
@@ -493,7 +496,7 @@ fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> 
         title: "Not verified, without a specification",
         items: unspecified.collect(),
     };
-    notes.insert(0, unspecified);
+    print!("{}", report::render_notes(&[unspecified]));
     print_notes(args, &notes);
     Ok(!statuses.is_empty() && statuses.iter().all(|s| *s == Status::Proved))
 }

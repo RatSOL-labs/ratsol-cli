@@ -1,8 +1,10 @@
 //! Finding the specification files of a project, whether or not they are verified.
 
+use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::sources::plain;
+use crate::sources::{plain, skip};
 
 /// The specification files in some directories, by path.
 #[derive(Debug, Default, PartialEq)]
@@ -38,13 +40,57 @@ fn is_spec(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".spec")
 }
 
-/// The specification files in the directories `dirs` of the project in `root` and in the directories
-/// inside them, hidden ones and links included. A directory of `dirs` that is not there has none.
-/// Those inside them are searched only if they are in the project, since a link may lead anywhere.
+/// Whether `text` starts as a specification of ours does, with `spec` and a name after any comments.
+/// Other tools use the extension too, such as the Certora Prover and RPM.
+fn starts_as_spec(text: &[u8]) -> bool {
+    // the first byte from `i` that is in neither a space nor a comment
+    let next = |mut i: usize| {
+        while let Some(b) = text.get(i) {
+            match skip(text, i) {
+                Some(end) if *b == b'/' => i = end,
+                _ if b.is_ascii_whitespace() => i += 1,
+                _ => break,
+            }
+        }
+        i
+    };
+    let start = next(0);
+    let end = start + b"spec".len();
+    let name = next(end);
+    text[start..].starts_with(b"spec")
+        && name > end
+        && text
+            .get(name)
+            .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'$'))
+}
+
+/// Whether the file `path` holds a specification of ours, as far as its first megabyte tells. One
+/// that cannot be read may; what is not a file, such as a pipe, does not.
+fn holds_spec(path: &Path) -> bool {
+    if path.metadata().is_ok_and(|m| !m.is_file()) {
+        return false;
+    }
+    let mut text = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(1 << 20).read_to_end(&mut text));
+    read.is_err() || starts_as_spec(&text)
+}
+
+/// Whether the directory `dir`, from the root, is where Git or the usual package managers keep their
+/// files. These names are fixed: what `foundry.toml` calls a library could be anything.
+fn is_foreign(dir: &Path) -> bool {
+    dir == Path::new("lib") || dir.ends_with("node_modules") || dir.ends_with(".git")
+}
+
+/// The specification files of the project in `root`: every one in the directories `dirs`, where they
+/// belong, and those elsewhere that hold a specification of ours. Hidden directories and links are
+/// followed. A directory of `dirs` that is not there has none.
+///
+/// Directories inside those of `dirs`, and elsewhere, are searched only if they are in the project,
+/// since a link may lead anywhere. Elsewhere, those of Git and of package managers are left out.
 pub fn find(root: &Path, dirs: &[&Path]) -> Found {
     let mut found = Found::default();
     let inside = real(root);
-    let mut searched = Vec::new();
+    let mut searched = HashSet::new();
     let mut left: Vec<_> = dirs
         .iter()
         .map(|d| (plain(d), true))
@@ -60,12 +106,29 @@ pub fn find(root: &Path, dirs: &[&Path]) -> Found {
             found.unsearched.push(dir);
             continue;
         };
-        searched.push(path);
+        searched.insert(path);
         for entry in entries {
             let path = dir.join(entry.file_name());
             if entry.path().is_dir() {
                 left.push((path, false));
             } else if is_spec(&entry.file_name().to_string_lossy()) {
+                found.specs.push(path);
+            }
+        }
+    }
+    let mut left = vec![PathBuf::new()];
+    while let Some(dir) = left.pop() {
+        let path = real(&root.join(&dir));
+        if is_foreign(&dir) || searched.contains(&path) || !path.starts_with(&inside) {
+            continue;
+        }
+        let entries = std::fs::read_dir(&path).into_iter().flatten().flatten();
+        searched.insert(path);
+        for entry in entries {
+            let path = dir.join(entry.file_name());
+            if entry.path().is_dir() {
+                left.push(path);
+            } else if is_spec(&entry.file_name().to_string_lossy()) && holds_spec(&entry.path()) {
                 found.specs.push(path);
             }
         }
@@ -130,6 +193,64 @@ mod tests {
         assert_eq!(find_in(dir.path(), &["gone"]), (vec![], vec![]));
     }
 
+    #[test]
+    fn knows_a_specification_from_other_files() {
+        for text in [
+            "spec A {\n}",
+            "\n// SPDX\n/* spec */ spec\n  _A{",
+            "spec/* a */$A {",
+        ] {
+            assert!(starts_as_spec(text.as_bytes()), "{text}");
+        }
+        for text in [
+            "",
+            "spec",
+            "specA {",
+            "spec {",
+            "// spec A {",
+            "/* spec A {",
+            "methods { }\nspec A {",
+            "Name: spec\n",
+            "%global spec A",
+        ] {
+            assert!(!starts_as_spec(text.as_bytes()), "{text}");
+        }
+    }
+
+    #[test]
+    fn finds_ours_in_the_rest_of_the_project() {
+        let dir = project(&["spec/A.spec", "certora/A.spec", "lib/spec.txt"]);
+        let write = |path: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "spec A {\n}\n").unwrap();
+        };
+        for path in [
+            "A.spec",
+            "audit/a/A.spec",
+            ".audit/A.spec",
+            "src/lib/A.spec",
+            "lib/dep/spec/A.spec",
+            "a/node_modules/dep/A.spec",
+            ".git/A.spec",
+        ] {
+            write(path);
+        }
+        let (found, unsearched) = find_in(dir.path(), &["spec"]);
+        let ours = [
+            ".audit/A.spec",
+            "A.spec",
+            "audit/a/A.spec",
+            "spec/A.spec",
+            "src/lib/A.spec",
+        ];
+        assert_eq!(found, ours);
+        assert!(unsearched.is_empty());
+        // a directory that is given is searched, whatever its name
+        let (found, _) = find_in(dir.path(), &["spec", "lib/dep/spec"]);
+        assert!(found.contains(&"lib/dep/spec/A.spec".into()), "{found:?}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn follows_links_only_inside_the_project() {
@@ -150,7 +271,8 @@ mod tests {
         assert_eq!(unsearched, ["spec/out"]);
         // a directory that is given is searched wherever it is
         let (specs, unsearched) = find_in(&root, &["../out"]);
-        assert_eq!(specs, ["../out/C.spec"]);
+        // the broken link cannot be read, so it may be one of ours
+        assert_eq!(specs, ["../out/C.spec", "spec/Gone.spec"]);
         assert_eq!(unsearched, ["../out/in"]);
     }
 

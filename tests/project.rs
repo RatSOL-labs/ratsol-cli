@@ -142,7 +142,8 @@ fn a_specification_that_is_not_verified_is_named() {
     let out = verify_without_solc(dir.path(), &[]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.ends_with(&format!("\n\n{notes}")), "{text}");
-    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    // also when the report goes to a file
+    assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
     // the format of the JSON has no place for it
     let out = verify_without_solc(dir.path(), &["--json"]);
     assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
@@ -167,6 +168,7 @@ fn a_project_whose_specifications_are_all_verified_gets_no_note() {
             let out = verify_without_solc(dir.path(), args);
             let text = String::from_utf8_lossy(&out.stdout);
             assert!(!text.to_lowercase().contains("specifications"), "{text}");
+            assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{config}");
             let out = verify_without_solc(dir.path(), &[args, &["--json"]].concat());
             assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{config}");
         }
@@ -200,6 +202,7 @@ name = "Store"
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.ends_with(&notes), "{text}");
         assert!(!text.contains('\u{1b}'), "{text}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
         let out = verify_without_solc(dir.path(), &[args, &["--json"]].concat());
         assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
     }
