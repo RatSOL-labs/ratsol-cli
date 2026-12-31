@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use crate::paths::{Home, find_program, variable};
 use crate::project::{self, Project, Target};
+use crate::report::Note;
 use crate::result::{Contract, ProjectResult, Status, VerifyResult};
 use crate::{cvc5, lean, lean_core, report, solc};
 
@@ -288,9 +289,65 @@ fn run(args: &VerifyArgs, tools: &Result<Tools, String>, job: &Job) -> Outcome {
     outcome
 }
 
+/// What `ratsol.toml` changes about where a specification is: for each of `verified`, a contract and
+/// its specification, the usual place if it is another one.
+fn moved_specs<'a>(
+    project: &Project,
+    verified: impl IntoIterator<Item = (&'a str, &'a Path)>,
+) -> Note {
+    let mut items: Vec<_> = verified
+        .into_iter()
+        .filter_map(|(contract, spec)| {
+            let usual = project.usual_spec(contract, spec)?;
+            Some(format!(
+                "{contract}: {}, not {}",
+                spec.display(),
+                usual.display()
+            ))
+        })
+        .collect();
+    items.dedup();
+    Note {
+        title: "Verified against a specification that is not at the usual place",
+        items,
+    }
+}
+
+/// What the results of `targets` do not say about the project's specifications.
+fn spec_notes(project: &Project, targets: &[Target]) -> Vec<Note> {
+    let skipped = project.skipped(targets);
+    let paths = |paths: Vec<PathBuf>| paths.iter().map(|p| p.display().to_string()).collect();
+    vec![
+        Note {
+            title: "Specifications that were not verified",
+            items: paths(skipped.specs),
+        },
+        Note {
+            title: "Not searched for specifications, outside the project or unreadable",
+            items: paths(skipped.unsearched),
+        },
+        moved_specs(
+            project,
+            targets.iter().map(|t| (t.contract.as_str(), &*t.spec)),
+        ),
+    ]
+}
+
+/// Prints `notes` at the end of the report, or on stderr if the output is JSON, whose format has no
+/// place for them.
+fn print_notes(args: &VerifyArgs, notes: &[Note]) {
+    let text = report::render_notes(notes);
+    if args.json {
+        eprint!("{}", text.trim_start());
+    } else {
+        print!("{text}");
+    }
+}
+
 /// Verifies the contract in the source file `source`.
 fn verify_source(args: &VerifyArgs, source: &Path) -> ExitCode {
     let contract = contract_name(args, source);
+    let mut notes = Vec::new();
     let (name, spec, outcome) = match project_of(source) {
         Err(e) => {
             let spec = args.spec.clone().unwrap_or_default();
@@ -298,6 +355,9 @@ fn verify_source(args: &VerifyArgs, source: &Path) -> ExitCode {
         }
         Ok((project, name)) => {
             let by_convention = project.spec_of(&contract, Some(&name));
+            if args.spec.is_none() {
+                notes.push(moved_specs(&project, [(&*contract, &*by_convention)]));
+            }
             let path = match &args.spec {
                 Some(spec) => spec.clone(),
                 None => project.root.join(&by_convention),
@@ -332,6 +392,7 @@ fn verify_source(args: &VerifyArgs, source: &Path) -> ExitCode {
         };
         print!("{}", report::render(&subject, &outcome.result));
     }
+    print_notes(args, &notes);
     exit_code(proved)
 }
 
@@ -410,7 +471,9 @@ fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> 
             results.push((outcome.result.status, outcome.json()));
         }
     }
+    let mut notes = spec_notes(project, &targets);
     if args.json {
+        print_notes(args, &notes);
         let core = tools.ok().and_then(|t| lean_core::head(&t.lean_dir));
         let unspecified = unspecified.into_iter().map(|d| Contract {
             source: d.source.display().to_string(),
@@ -423,12 +486,15 @@ fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> 
     if !statuses.is_empty() {
         println!("{}", report::count(&statuses));
     }
-    if !unspecified.is_empty() {
-        println!("\nNot verified, without a specification:");
-        for d in unspecified {
-            println!("  {} ({})", d.name, d.source.display());
-        }
-    }
+    let unspecified = unspecified
+        .iter()
+        .map(|d| format!("{} ({})", d.name, d.source.display()));
+    let unspecified = Note {
+        title: "Not verified, without a specification",
+        items: unspecified.collect(),
+    };
+    notes.insert(0, unspecified);
+    print_notes(args, &notes);
     Ok(!statuses.is_empty() && statuses.iter().all(|s| *s == Status::Proved))
 }
 

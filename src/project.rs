@@ -11,9 +11,13 @@ use serde::Deserialize;
 use crate::foundry::{self, Profile};
 use crate::solc::Settings;
 use crate::sources::{self, Declared, plain};
+use crate::specs::{self, Found};
 
 /// The name of ratsol's own file.
 const FILE: &str = "ratsol.toml";
+
+/// Where the specifications are if `ratsol.toml` does not say.
+const SPEC: &str = "spec";
 
 /// `ratsol.toml`. An unknown key is an error.
 #[derive(Debug, Default, Deserialize)]
@@ -110,7 +114,7 @@ impl Project {
         Project {
             root: dir.to_path_buf(),
             src: "src".into(),
-            spec: "spec".into(),
+            spec: SPEC.into(),
             libs: vec!["lib".into()],
             entries: Vec::new(),
             settings: Ok(Settings::default()),
@@ -300,6 +304,35 @@ impl Project {
             .filter(|d| !self.root.join(self.conventional_spec(&d.name)).is_file())
             .collect()
     }
+
+    /// The specifications that none of `targets` is verified against, and the directories where
+    /// there may be more. They are looked for where the project has its specifications and, since
+    /// `ratsol.toml` may name another place, in the default directory.
+    ///
+    /// A link to a specification that is verified for another contract is one of them.
+    pub fn skipped(&self, targets: &[Target]) -> Found {
+        let mut found = specs::find(&self.root, &[&self.spec, Path::new(SPEC)]);
+        found.specs.retain(|spec| {
+            let path = self.root.join(spec);
+            !targets.iter().any(|t| {
+                let used = self.root.join(&t.spec);
+                specs::same_place(&path, &used)
+                    || specs::same_file(&path, &used)
+                        && path.file_stem() == Some(t.contract.as_ref())
+            })
+        });
+        found
+    }
+
+    /// Where the specification of `contract` is by convention, from the root, if that is not the
+    /// file `spec`.
+    pub fn usual_spec(&self, contract: &str, spec: &Path) -> Option<PathBuf> {
+        let usual = self.conventional_spec(contract);
+        let path = |p: &Path| resolved(&self.root.join(p));
+        let same = path(&usual) == path(spec)
+            || specs::same_file(&self.root.join(&usual), &self.root.join(spec));
+        (!same).then_some(usual)
+    }
 }
 
 #[cfg(test)]
@@ -464,6 +497,99 @@ mod tests {
         // the other D
         assert_eq!(unspecified, ["D"]);
         assert_eq!(project.spec_of("A", None), Path::new("spec/a/A.spec"));
+    }
+
+    /// The specifications of the project in `dir` that are not verified, and the contracts that are
+    /// verified against one at another place than usual.
+    fn notes(dir: &TempDir) -> (Vec<String>, Vec<String>) {
+        let (targets, _) = plan(dir);
+        let project = read(dir).unwrap();
+        let skipped = project.skipped(&targets).specs;
+        let moved = targets
+            .iter()
+            .filter(|t| project.usual_spec(&t.contract, &t.spec).is_some());
+        (
+            skipped.iter().map(|p| p.display().to_string()).collect(),
+            moved.map(|t| t.contract.clone()).collect(),
+        )
+    }
+
+    #[test]
+    fn finds_the_specifications_that_are_not_verified() {
+        let entry = |rest: &str| format!("[[contract]]\nname = \"A\"\n{rest}\n");
+        let moved = "[project]\nspec = \"weak\"\n";
+        // ratsol.toml, what is not verified, and what is verified against another file than usual
+        let cases: &[(String, &[&str], &[&str])] = &[
+            (String::new(), &["spec/a/A.spec"], &[]),
+            (entry(""), &["spec/B.spec", "spec/a/A.spec"], &[]),
+            (entry("[[contract]]\nname = \"B\""), &["spec/a/A.spec"], &[]),
+            (
+                entry("spec = \"./spec/../spec/A.spec\""),
+                &["spec/B.spec", "spec/a/A.spec"],
+                &[],
+            ),
+            (
+                entry("spec = \"spec/a/A.spec\""),
+                &["spec/A.spec", "spec/B.spec"],
+                &["A"],
+            ),
+            (
+                entry("source = \"src/more/A.sol\"\nspec = \"weak/A.spec\""),
+                &["spec/A.spec", "spec/B.spec", "spec/a/A.spec"],
+                &["A"],
+            ),
+            (
+                moved.into(),
+                &["spec/A.spec", "spec/B.spec", "spec/a/A.spec"],
+                &[],
+            ),
+            (
+                format!("{moved}{}", entry("spec = \"spec/A.spec\"")),
+                &["spec/B.spec", "spec/a/A.spec", "weak/A.spec"],
+                &["A"],
+            ),
+            (
+                entry("spec = \"gone/A.spec\""),
+                &["spec/A.spec", "spec/B.spec", "spec/a/A.spec"],
+                &["A"],
+            ),
+        ];
+        for (config, skipped, moved) in cases {
+            let dir = dir(&[
+                ("ratsol.toml", config),
+                ("src/A.sol", "contract A {} contract B {}"),
+                ("src/more/A.sol", "contract A {}"),
+                ("spec/A.spec", ""),
+                ("spec/B.spec", ""),
+                ("spec/a/A.spec", ""),
+                ("weak/A.spec", ""),
+            ]);
+            let found = notes(&dir);
+            assert_eq!(found.0, *skipped, "{config}");
+            assert_eq!(found.1, *moved, "{config}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_does_not_hide_a_specification() {
+        use std::os::unix::fs::symlink;
+        let listed = "[[contract]]\nname = \"A\"\n";
+        let dir = dir(&[
+            ("ratsol.toml", listed),
+            ("src/A.sol", "contract A {} contract B {}"),
+            ("audit/A.spec", ""),
+            ("spec/notes.md", ""),
+        ]);
+        symlink("../audit/A.spec", dir.path().join("spec/A.spec")).unwrap();
+        assert_eq!(notes(&dir), (vec![], vec![]));
+        // the same file as the one that is listed
+        let config = format!("{listed}spec = \"audit/A.spec\"\n");
+        std::fs::write(dir.path().join(FILE), config).unwrap();
+        assert_eq!(notes(&dir), (vec![], vec![]));
+        // B is not verified, though the file its specification leads to is
+        symlink("A.spec", dir.path().join("spec/B.spec")).unwrap();
+        assert_eq!(notes(&dir), (vec!["spec/B.spec".into()], vec![]));
     }
 
     #[test]

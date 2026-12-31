@@ -19,6 +19,7 @@ mod setup;
 mod solc;
 mod sources;
 mod spec_new;
+mod specs;
 mod verify;
 
 use paths::{Home, variable};
