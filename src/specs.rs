@@ -43,10 +43,11 @@ fn is_spec(name: &str) -> bool {
 /// Whether `text` starts as a specification of ours does, with `spec` and a name after any comments.
 /// Other tools use the extension too, such as the Certora Prover and RPM.
 fn starts_as_spec(text: &[u8]) -> bool {
-    // the first byte from `i` that is in neither a space nor a comment
+    // the first byte from `i` that is in neither a space nor a comment; the core ends a `//` comment
+    // at a line feed only, unlike solc
     let next = |mut i: usize| {
         while let Some(b) = text.get(i) {
-            match skip(text, i) {
+            match skip(text, i, |t| t[0] == b'\n') {
                 Some(end) if *b == b'/' => i = end,
                 _ if b.is_ascii_whitespace() => i += 1,
                 _ => break,
@@ -199,6 +200,7 @@ mod tests {
             "spec A {\n}",
             "\n// SPDX\n/* spec */ spec\n  _A{",
             "spec/* a */$A {",
+            "// a\rmethods\nspec A {",
         ] {
             assert!(starts_as_spec(text.as_bytes()), "{text}");
         }
@@ -208,6 +210,7 @@ mod tests {
             "specA {",
             "spec {",
             "// spec A {",
+            "// a\rspec A {",
             "/* spec A {",
             "methods { }\nspec A {",
             "Name: spec\n",

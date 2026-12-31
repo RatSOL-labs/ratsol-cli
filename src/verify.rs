@@ -9,6 +9,7 @@ use crate::paths::{Home, find_program, variable};
 use crate::project::{self, Project, Target};
 use crate::report::Note;
 use crate::result::{Contract, ProjectResult, Status, VerifyResult};
+use crate::sources::Declared;
 use crate::{cvc5, lean, lean_core, report, solc};
 
 #[derive(clap::Args)]
@@ -314,9 +315,15 @@ fn moved_specs<'a>(
     }
 }
 
-/// What the results of `targets` do not say about the project's specifications.
-fn spec_notes(project: &Project, targets: &[Target]) -> Vec<Note> {
+/// What the results of `targets` do not say about the project's specifications and about the
+/// contracts it has, of which `declared` are known.
+fn project_notes(project: &Project, declared: &[Declared], targets: &[Target]) -> Vec<Note> {
     let skipped = project.skipped(targets);
+    let (namesakes, unsearched) = project.namesakes(declared, targets);
+    let namesakes = namesakes.iter().map(|n| {
+        let (verified, other) = (n.verified.display(), n.other.display());
+        format!("{}: {verified}, not {other}", n.contract)
+    });
     let paths = |paths: Vec<PathBuf>| paths.iter().map(|p| p.display().to_string()).collect();
     vec![
         Note {
@@ -331,6 +338,14 @@ fn spec_notes(project: &Project, targets: &[Target]) -> Vec<Note> {
             project,
             targets.iter().map(|t| (t.contract.as_str(), &*t.spec)),
         ),
+        Note {
+            title: "Verified, but another contract has the same name",
+            items: namesakes.collect(),
+        },
+        Note {
+            title: "Not searched for contracts of the same name, outside the project or unreadable",
+            items: paths(unsearched),
+        },
     ]
 }
 
@@ -474,7 +489,7 @@ fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> 
             results.push((outcome.result.status, outcome.json()));
         }
     }
-    let notes = spec_notes(project, &targets);
+    let notes = project_notes(project, &declared, &targets);
     if args.json {
         print_notes(args, &notes);
         let core = tools.ok().and_then(|t| lean_core::head(&t.lean_dir));

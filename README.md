@@ -121,7 +121,9 @@ The contracts without a specification do not change the exit code. Foundry's tes
 The report also lists what may be missing from it. The lists are on stderr too, for when the report goes to a file, and only there with `--json`. They do not change the exit code either:
 
 - the specifications that were not verified: every other `.spec` file in the specification directory, in `spec` and in the directories inside them, and those in the rest of the project that start with `spec <Name>`, except in `lib`, `node_modules` and `.git`. Such a contract may be missing from the `[[contract]]` entries of `ratsol.toml`;
-- the contracts verified against a specification that is not at the usual place, because their `[[contract]]` entry gives another.
+- the contracts verified against a specification that is not at the usual place, because their `[[contract]]` entry gives another;
+- the contracts in `src` that are not verified but have the name of one that is. They may be in a directory that `libs` lists, in a hidden or linked directory, in a test or a script, or in another file than the `source` of a `[[contract]]` entry;
+- the directories in `src` that were not searched for such contracts, because they are links out of the project or cannot be read.
 
 The contracts are compiled with the settings of `foundry.toml`, from `[profile.default]` and the profile that `$FOUNDRY_PROFILE` names, so that the Yul that is proved is the Yul `forge build` produces:
 

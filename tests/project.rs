@@ -213,6 +213,56 @@ name = "Store"
 }
 
 #[test]
+fn another_contract_with_the_name_of_a_verified_one_is_named() {
+    let dir = project();
+    let copy = |to: &str| {
+        let to = dir.path().join(to);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(dir.path().join("src/Best.sol"), to).unwrap();
+    };
+    let notes = |other: &str| {
+        format!(
+            "Verified, but another contract has the same name:\n  Best: src/Best.sol, not {other}\n"
+        )
+    };
+    let check = |notes: &str| {
+        let out = verify_without_solc(dir.path(), &[]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.ends_with(&format!("\n\n{notes}")), "{text}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+        let out = verify_without_solc(dir.path(), &["--json"]);
+        assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["results"].as_array().unwrap().len(), 2);
+    };
+    copy("src/.core/Best.sol");
+    check(&notes("src/.core/Best.sol"));
+    std::fs::remove_dir_all(dir.path().join("src/.core")).unwrap();
+    copy("src/core/Best.sol");
+    let config = "[[contract]]\nname = \"Store\"\n\
+                  [[contract]]\nname = \"Best\"\nsource = \"src/Best.sol\"\n";
+    std::fs::write(dir.path().join("ratsol.toml"), config).unwrap();
+    check(&notes("src/core/Best.sol"));
+    // a source that the command names is not a surprise
+    let out = verify_without_solc(dir.path(), &["src/Best.sol", "--json"]);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+}
+
+/// solc ends a `//` comment at a carriage return too.
+#[test]
+fn a_carriage_return_does_not_hide_a_contract() {
+    let dir = project();
+    let text = std::fs::read_to_string(dir.path().join("src/Best.sol")).unwrap();
+    let hidden = text.replace("contract Best", "// the vault\rcontract Best");
+    assert_ne!(hidden, text);
+    std::fs::write(dir.path().join("src/Real.sol"), hidden).unwrap();
+    let out = verify_without_solc(dir.path(), &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let error = "several files declare a contract Best (src/Best.sol, src/Real.sol)";
+    assert!(text.contains(error), "{text}");
+}
+
+#[test]
 #[ignore = "needs solc 0.8.39 and a built ratsol-lean"]
 fn every_specified_contract_has_a_result() {
     let dir = project();
