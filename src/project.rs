@@ -78,8 +78,8 @@ pub struct Target {
 pub struct Project {
     pub root: PathBuf,
     src: PathBuf,
-    /// The directory that Foundry takes the contracts from.
-    foundry_src: PathBuf,
+    /// The directory that Foundry takes the contracts from, if `ratsol.toml` sets `src`.
+    foundry_src: Option<PathBuf>,
     spec: PathBuf,
     libs: Vec<PathBuf>,
     entries: Vec<Entry>,
@@ -127,7 +127,7 @@ impl Project {
         Project {
             root: dir.to_path_buf(),
             src: "src".into(),
-            foundry_src: "src".into(),
+            foundry_src: None,
             spec: SPEC.into(),
             libs: vec!["lib".into()],
             entries: Vec::new(),
@@ -145,11 +145,16 @@ impl Project {
         forge: Option<&Path>,
     ) -> Result<Project, String> {
         let mut project = Project::none(root);
+        // as for Foundry, `contracts` if that is there and `src` is not
+        let mut foundry_src = PathBuf::from("src");
+        if !root.join("src").exists() && root.join("contracts").exists() {
+            foundry_src = "contracts".into();
+        }
         if let Some(text) = read_optional(&root.join(foundry::FILE))? {
             let profile = Profile::read(&text, profile)?;
             if let Some(src) = profile.src()? {
                 project.src = src.clone();
-                project.foundry_src = src;
+                foundry_src = src;
             }
             project.libs = profile.libs()?;
             let remappings = match forge {
@@ -164,6 +169,7 @@ impl Project {
             let config: Config = toml::from_str(&text).map_err(|e| format!("{FILE}: {e}"))?;
             if let Some(src) = config.project.src {
                 project.src = src;
+                project.foundry_src = Some(foundry_src);
             }
             if let Some(spec) = config.project.spec {
                 project.spec = spec;
@@ -323,10 +329,11 @@ impl Project {
     /// The directory that Foundry takes the contracts from, if it is there and is another one than
     /// `src`, which then comes first.
     pub fn other_src(&self) -> Option<(&Path, &Path)> {
+        let foundry = self.foundry_src.as_deref()?;
         let path = |dir: &Path| self.root.join(dir);
-        let is_other = path(&self.foundry_src).is_dir()
-            && !specs::same_file(&path(&self.src), &path(&self.foundry_src));
-        is_other.then_some((&self.src, &self.foundry_src))
+        let is_other =
+            path(foundry).is_dir() && !specs::same_file(&path(&self.src), &path(foundry));
+        is_other.then_some((&self.src, foundry))
     }
 
     /// The contracts of the project that are not in `targets` but have the name of one that is,
@@ -344,7 +351,10 @@ impl Project {
             return (Vec::new(), Vec::new());
         }
         let names: HashSet<_> = verified.iter().map(|(name, _)| *name).collect();
-        let srcs = [&*self.src, &*self.foundry_src];
+        let srcs: Vec<_> = [Some(&*self.src), self.foundry_src.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
         let left_out = sources::left_out(&self.root, &srcs, &names, declared);
         // The same file behind a link is another source: its imports may lead elsewhere. But the
         // case of a path does not matter if both ways to write it lead to the same file.
@@ -769,6 +779,22 @@ mod tests {
         assert_eq!(other("contracts", Some("ci")), found("contracts", "src"));
         // there is nothing in a directory that is not there
         assert_eq!(other("src", Some("gone")), None);
+        // without `src`, Foundry takes `contracts`
+        let other = |foundry: &str, config: &str| {
+            let dir = dir(&[
+                ("ratsol.toml", config),
+                ("foundry.toml", foundry),
+                ("contracts/d/A.sol", ""),
+            ]);
+            let project = read(&dir).unwrap();
+            project.other_src().map(|(_, b)| b.display().to_string())
+        };
+        let decoy = "[project]\nsrc = \"contracts/d\"\n";
+        assert_eq!(other("", decoy), Some("contracts".into()));
+        assert_eq!(other("[profile.default]\nsrc = \"src\"\n", decoy), None);
+        assert_eq!(other("", "[project]\nsrc = \"contracts\"\n"), None);
+        // ratsol.toml sets no directory
+        assert_eq!(other("", ""), None);
     }
 
     #[cfg(unix)]
