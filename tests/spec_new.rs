@@ -100,6 +100,37 @@ fn an_existing_specification_is_kept() {
 }
 
 #[test]
+fn a_specification_outside_the_project_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("p");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir(dir.path().join("out")).unwrap();
+    std::fs::write(root.join("src/C.sol"), "contract C {}").unwrap();
+    std::os::unix::fs::symlink("../out", root.join("link")).unwrap();
+    let absolute = dir.path().join("new/C.spec").display().to_string();
+    let entry = |spec: &str| format!("[[contract]]\nname = \"C\"\nspec = \"{spec}\"\n");
+    let folder = |spec: &str| format!("[project]\nspec = \"{spec}\"\n");
+    for (config, why) in [
+        (entry(&absolute), "is outside the project"),
+        (entry("../new/C.spec"), "is outside the project"),
+        (entry("link/new/C.spec"), "is outside the project"),
+        (entry("new/.envrc"), "is not a .spec file"),
+        (folder("../new"), "is outside the project"),
+        (folder("link/new"), "is outside the project"),
+    ] {
+        std::fs::write(root.join("ratsol.toml"), &config).unwrap();
+        for args in [&["C"][..], &["C", "--source", "src/C.sol"]] {
+            let err = refused(&root, args);
+            assert!(err.contains(why), "{config}: {err}");
+            assert!(!root.join("new").exists(), "{config}");
+            assert!(!dir.path().join("new").exists(), "{config}");
+            let out = std::fs::read_dir(dir.path().join("out")).unwrap();
+            assert_eq!(out.count(), 0, "{config}");
+        }
+    }
+}
+
+#[test]
 fn a_missing_source_is_an_error() {
     let err = refused(project().path(), &["Owner"]);
     assert!(err.starts_with("error: no contract Owner in src"), "{err}");
