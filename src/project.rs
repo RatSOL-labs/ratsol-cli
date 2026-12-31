@@ -4,6 +4,7 @@
 //! `foundry.toml`. Paths in both files are relative to it, and solc names the sources by their paths
 //! from it, as `forge build` does.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
@@ -51,6 +52,16 @@ struct Entry {
     name: String,
     source: Option<PathBuf>,
     spec: Option<PathBuf>,
+}
+
+/// A contract that is not verified, though one of the same name is.
+#[derive(Debug, PartialEq)]
+pub struct Namesake {
+    pub contract: String,
+    /// The file of the one that is verified, from the root.
+    pub verified: PathBuf,
+    /// The file of the one that is not, from the root.
+    pub other: PathBuf,
 }
 
 /// A contract to verify, or a specification whose contract cannot be found.
@@ -303,6 +314,50 @@ impl Project {
             })
             .filter(|d| !self.root.join(self.conventional_spec(&d.name)).is_file())
             .collect()
+    }
+
+    /// The contracts in `src` that are not in `targets` but have the name of one that is, whether or
+    /// not they are among `declared`, and the directories where there may be more.
+    pub fn namesakes(
+        &self,
+        declared: &[Declared],
+        targets: &[Target],
+    ) -> (Vec<Namesake>, Vec<PathBuf>) {
+        let verified: Vec<_> = targets
+            .iter()
+            .filter_map(|t| Some((&*t.contract, t.source.as_deref().ok()?)))
+            .collect();
+        if verified.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let names: HashSet<_> = verified.iter().map(|(name, _)| *name).collect();
+        let left_out = sources::left_out(&self.root, &self.src, &names, declared);
+        // The same file behind a link is another source: its imports may lead elsewhere. But the
+        // case of a path does not matter if both ways to write it lead to the same file.
+        let same = |a: &Path, b: &Path| {
+            let path = |p: &Path| resolved(&self.root.join(p));
+            path(a) == path(b)
+                || path(a)
+                    .as_os_str()
+                    .eq_ignore_ascii_case(path(b).as_os_str())
+                    && specs::same_file(&path(a), &path(b))
+        };
+        let mut found = Vec::new();
+        for other in declared.iter().chain(&left_out.contracts) {
+            let mut of_name = verified.iter().filter(|(name, _)| *name == other.name);
+            let Some((_, first)) = of_name.clone().next() else {
+                continue;
+            };
+            if !of_name.any(|(_, source)| same(source, &other.source)) {
+                found.push(Namesake {
+                    contract: other.name.clone(),
+                    verified: first.to_path_buf(),
+                    other: other.source.clone(),
+                });
+            }
+        }
+        found.sort_by(|a, b| (&a.contract, &a.other).cmp(&(&b.contract, &b.other)));
+        (found, left_out.unsearched)
     }
 
     /// The specifications that none of `targets` is verified against, and the directories where
@@ -568,6 +623,86 @@ mod tests {
             assert_eq!(found.0, *skipped, "{config}");
             assert_eq!(found.1, *moved, "{config}");
         }
+    }
+
+    /// The contracts of the project in `dir` that are not verified but have the name of one that is.
+    fn namesakes(dir: &TempDir) -> Vec<String> {
+        let project = read(dir).unwrap();
+        let declared = project.declared().unwrap();
+        let targets = project.targets(&declared).unwrap();
+        let (found, unsearched) = project.namesakes(&declared, &targets);
+        assert!(unsearched.is_empty());
+        found
+            .iter()
+            .map(|n| {
+                assert_eq!(n.contract, "A");
+                format!("{}, not {}", n.verified.display(), n.other.display())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn finds_the_contracts_that_share_a_name() {
+        let libs = "[profile.default]\nlibs = [\"src/core\"]\n";
+        let entry = |source: &str| format!("[[contract]]\nname = \"A\"\nsource = \"{source}\"\n");
+        let both = entry("src/A.sol") + &entry("./src/core/A.sol");
+        // foundry.toml, ratsol.toml, and what is found
+        let cases: &[(&str, String, &[&str])] = &[
+            // both are declared, which is an error for A
+            ("", String::new(), &[]),
+            ("", entry("src/A.sol"), &["src/A.sol, not src/core/A.sol"]),
+            (
+                "",
+                entry("src/x/../core/A.sol"),
+                &["src/core/A.sol, not src/A.sol"],
+            ),
+            ("", both.clone(), &[]),
+            (libs, String::new(), &["src/A.sol, not src/core/A.sol"]),
+            (
+                libs,
+                entry("src/core/A.sol"),
+                &["src/core/A.sol, not src/A.sol"],
+            ),
+            (libs, both, &[]),
+            // another contract is listed, so A is not verified at all
+            (libs, "[[contract]]\nname = \"B\"\n".into(), &[]),
+            // the one that is verified is outside src
+            (
+                "",
+                entry("decoy/A.sol"),
+                &[
+                    "decoy/A.sol, not src/A.sol",
+                    "decoy/A.sol, not src/core/A.sol",
+                ],
+            ),
+        ];
+        for (foundry, config, found) in cases {
+            let dir = dir(&[
+                ("foundry.toml", foundry),
+                ("ratsol.toml", config),
+                ("src/A.sol", "contract A {} contract B {}"),
+                ("src/core/A.sol", "contract A {} contract C {}"),
+                ("src/core/C.sol", "contract C {} interface B {}"),
+                ("decoy/A.sol", "contract A {}"),
+                ("spec/A.spec", ""),
+                ("spec/B.spec", ""),
+            ]);
+            assert_eq!(namesakes(&dir), *found, "{foundry}{config}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_source_behind_a_link_is_another_one() {
+        // from src/x, the imports of src/a/A.sol lead elsewhere
+        let config = "[[contract]]\nname = \"A\"\nsource = \"src/x/y/A.sol\"\n";
+        let dir = dir(&[
+            ("ratsol.toml", config),
+            ("src/a/A.sol", "import \"../B.sol\"; contract A {}"),
+            ("src/x/B.sol", ""),
+        ]);
+        std::os::unix::fs::symlink("../a", dir.path().join("src/x/y")).unwrap();
+        assert_eq!(namesakes(&dir), ["src/x/y/A.sol, not src/a/A.sol"]);
     }
 
     #[cfg(unix)]
