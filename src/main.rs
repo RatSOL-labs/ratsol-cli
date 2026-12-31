@@ -84,7 +84,8 @@ enum SpecCommand {
     /// Compiles the contract with the pinned solc and asks the Lean core, both found as `ratsol
     /// verify` finds them, for a skeleton: a block for every function a call reaches by selector,
     /// public getters included, each with a TODO comment in place of its clauses. Never overwrites
-    /// a file, and writes only a .spec file inside the project. Exits with 0 if the file was written and with 1 otherwise.
+    /// a file, and writes only a .spec file inside the project. Exits with 0 if the file was written
+    /// and with 1 otherwise.
     New(SpecNewArgs),
 }
 
