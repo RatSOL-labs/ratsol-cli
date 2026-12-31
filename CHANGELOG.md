@@ -7,7 +7,13 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 - a patch release, such as 0.1.1, only fixes: what worked before works the same way;
 - a minor release, such as 0.2.0, adds features, and may need changes to specifications, commands or programs that read the JSON output. Its notes say which.
 
-## Unreleased
+## 0.2.2
+
+Fixes that make `ratsol` safer to run on a project that someone else wrote, and that make every installation of one version the same. No feature is added.
+
+**Upgrade before you run `ratsol spec new` in a project you do not trust.** Until 0.2.1, the project's `ratsol.toml` could make it create a file outside the project. If you verified such a project, run `ratsol verify` again and read the lists after the results: they name what the project's settings left out.
+
+To upgrade, run `cargo install` with the tag of this release, then `ratsol setup`. Commands, `ratsol.toml` files, exit codes and the form of the JSON output are the same, except that `ratsol spec new` refuses a path outside the project or without `.spec`, and that a contract name that `ratsol` did not see twice before can now be an `ERROR`.
 
 ### Fixed
 

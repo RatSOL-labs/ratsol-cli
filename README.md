@@ -20,7 +20,7 @@ The fifteen examples in [`ratsol-examples`](https://github.com/RatSOL-labs/ratso
 ## Installation
 
 ```bash
-cargo install --locked --git https://github.com/RatSOL-labs/ratsol-cli --tag v0.2.1 ratsol
+cargo install --locked --git https://github.com/RatSOL-labs/ratsol-cli --tag v0.2.2 ratsol
 ratsol setup
 ratsol doctor
 ```
