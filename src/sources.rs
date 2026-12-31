@@ -95,6 +95,12 @@ pub fn plain(path: &Path) -> PathBuf {
         .collect()
 }
 
+/// Whether the directory `dir`, from the root, is where Git or the usual package managers keep their
+/// files. These names are fixed: what `foundry.toml` calls a library could be anything.
+pub fn is_foreign(dir: &Path) -> bool {
+    dir == Path::new("lib") || dir.ends_with("node_modules") || dir.ends_with(".git")
+}
+
 /// Whether a file is a Solidity source that is neither a test nor a script of Foundry's.
 fn is_source(name: &str) -> bool {
     name.ends_with(".sol") && !name.ends_with(".t.sol") && !name.ends_with(".s.sol")
@@ -164,26 +170,69 @@ pub struct LeftOut {
     pub unsearched: Vec<PathBuf>,
 }
 
-/// The contracts in the directory `src` that are named in `names` and that [`declared`] leaves out:
-/// those in hidden directories, libraries, tests and scripts, and behind links to directories.
-/// `known` are the ones it finds. A link that leads out of the project and of `src` is not followed.
-pub fn left_out(root: &Path, src: &Path, names: &HashSet<&str>, known: &[Declared]) -> LeftOut {
+/// The contracts of the project in `root` that are named in `names` and that [`declared`] leaves out.
+/// `known` are the ones it finds.
+///
+/// In the directories `srcs`, of which the first is the one that [`declared`] looks in, those are
+/// the contracts in hidden directories, libraries, tests and scripts, and behind links to
+/// directories. In the rest of the project, the directories of Git and of package managers are left
+/// out. A link that leads out of the project and of the first of `srcs` is not followed.
+pub fn left_out(root: &Path, srcs: &[&Path], names: &HashSet<&str>, known: &[Declared]) -> LeftOut {
     let mut found = LeftOut::default();
-    let src = plain(src);
-    let Ok(start) = std::fs::canonicalize(root.join(&src)) else {
-        return found;
-    };
-    let inside = [
-        std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
-        start.clone(),
-    ];
+    let real = |dir: &Path| std::fs::canonicalize(root.join(dir)).ok();
+    let inside: Vec<_> = [Some(Path::new("")), srcs.first().copied()]
+        .into_iter()
+        .filter_map(|dir| real(dir?))
+        .collect();
     let known: HashSet<_> = known.iter().map(|d| (&*d.name, &*d.source)).collect();
     let mut searched = HashSet::new();
-    // each directory as named from the root, and where it really is; links come last, so that a file
-    // is named by its own path if it has one in `src`
-    let (mut dirs, mut links) = (vec![(src, start)], Vec::new());
+    for src in srcs {
+        let src = plain(src);
+        if let Some(start) = real(&src) {
+            search(
+                (src, start),
+                true,
+                &inside,
+                names,
+                &mut searched,
+                &mut found,
+            );
+        }
+    }
+    if let Some(start) = real(Path::new("")) {
+        let start = (PathBuf::new(), start);
+        // what cannot be searched here is not named: no setting says that contracts are there
+        let mut rest = LeftOut::default();
+        search(start, false, &inside, names, &mut searched, &mut rest);
+        found.contracts.append(&mut rest.contracts);
+    }
+    found
+        .contracts
+        .retain(|d| !known.contains(&(&*d.name, &*d.source)));
+    found
+        .contracts
+        .sort_by(|a, b| (&a.name, &a.source).cmp(&(&b.name, &b.source)));
+    found.unsearched.sort();
+    found.unsearched.dedup();
+    found
+}
+
+/// Adds the contracts named in `names` in the directory `start` and those in it to `found`, unless
+/// they are in one of `searched`, to which the directories are added. A directory is given as named
+/// from the root, and where it really is. The directories of Git and of package managers are left
+/// out unless `foreign`, and so are those that are not in one of `inside`.
+fn search(
+    start: (PathBuf, PathBuf),
+    foreign: bool,
+    inside: &[PathBuf],
+    names: &HashSet<&str>,
+    searched: &mut HashSet<PathBuf>,
+    found: &mut LeftOut,
+) {
+    // links come last, so that a file is named by its own path if it has one
+    let (mut dirs, mut links) = (vec![start], Vec::new());
     while let Some((dir, real)) = dirs.pop().or_else(|| links.pop()) {
-        if searched.contains(&real) {
+        if searched.contains(&real) || !foreign && is_foreign(&dir) {
             continue;
         }
         let entries = std::fs::read_dir(&real).and_then(Iterator::collect::<Result<Vec<_>, _>>);
@@ -221,7 +270,7 @@ pub fn left_out(root: &Path, src: &Path, names: &HashSet<&str>, known: &[Declare
                     continue;
                 };
                 for (name, is_abstract) in contracts_in(&String::from_utf8_lossy(&text)) {
-                    if names.contains(&*name) && !known.contains(&(&*name, &*path)) {
+                    if names.contains(&*name) {
                         found.contracts.push(Declared {
                             name,
                             source: path.clone(),
@@ -233,11 +282,6 @@ pub fn left_out(root: &Path, src: &Path, names: &HashSet<&str>, known: &[Declare
         }
         searched.insert(real);
     }
-    found
-        .contracts
-        .sort_by(|a, b| (&a.name, &a.source).cmp(&(&b.name, &b.source)));
-    found.unsearched.sort();
-    found
 }
 
 #[cfg(test)]
@@ -308,7 +352,7 @@ mod tests {
     fn left_out_of(root: &Path, src: &str, libs: &[&str]) -> (Vec<String>, Vec<String>) {
         let libs: Vec<_> = libs.iter().map(PathBuf::from).collect();
         let known = declared(root, Path::new(src), &libs).unwrap();
-        let found = left_out(root, Path::new(src), &HashSet::from(["C"]), &known);
+        let found = left_out(root, &[Path::new(src)], &HashSet::from(["C"]), &known);
         let text = |p: &PathBuf| p.display().to_string();
         (
             found.contracts.iter().map(|d| text(&d.source)).collect(),
@@ -339,21 +383,26 @@ mod tests {
                 "src/core/C.sol",
                 "src/core/D.SOL",
                 "lib/dep/C.sol",
-                "test/C.sol",
+                "node_modules/dep/C.sol",
+                "test/C.t.sol",
+                "test/lib/C.sol",
             ],
         );
-        let inside = [
+        let all = [
             "src/.old/a/C.sol",
             "src/C.s.sol",
             "src/C.t.sol",
             "src/core/C.sol",
             "src/core/D.SOL",
+            "test/C.t.sol",
+            "test/lib/C.sol",
         ];
         for src in ["src", "./src/"] {
             let (found, unsearched) = left_out_of(root, src, &["src/core", "lib"]);
-            assert_eq!(found, inside);
+            assert_eq!(found, all);
             assert!(unsearched.is_empty());
         }
+        // node_modules is not in `libs` here, so `declared` finds what is in it
         let (found, _) = left_out_of(root, ".", &["lib"]);
         assert_eq!(
             found,
@@ -362,10 +411,13 @@ mod tests {
                 "src/.old/a/C.sol",
                 "src/C.s.sol",
                 "src/C.t.sol",
-                "src/core/D.SOL"
+                "src/core/D.SOL",
+                "test/C.t.sol"
             ]
         );
-        assert_eq!(left_out_of(root, "gone", &[]), (vec![], vec![]));
+        // a directory that is not there does not hide the rest
+        let (found, _) = left_out_of(root, "gone", &[]);
+        assert_eq!(found.len(), 8, "{found:?}");
     }
 
     #[cfg(unix)]
@@ -388,9 +440,20 @@ mod tests {
         // what is in `src` under its own name is not found again through a link
         assert_eq!(found, ["src/more/C.sol"]);
         assert_eq!(unsearched, ["src/more/out", "src/out"]);
+        // elsewhere, a link out of the project is not named, unless it is a source directory
+        link("../out", "away");
+        let search = |srcs: &[&str]| {
+            let srcs: Vec<_> = srcs.iter().map(Path::new).collect();
+            left_out(&root, &srcs, &HashSet::from(["C"]), &[])
+        };
+        assert_eq!(search(&["src/a"]).unsearched, Vec::<PathBuf>::new());
+        assert_eq!(
+            search(&["src/a", "away"]).unsearched,
+            [PathBuf::from("away")]
+        );
         // a `src` outside the project is what the project asks for
         let (found, unsearched) = left_out_of(&root, "../out", &["../out/in"]);
-        assert_eq!(found, ["../out/in/C.sol"]);
+        assert_eq!(found, ["../out/in/C.sol", "more/C.sol", "src/a/C.sol"]);
         assert!(unsearched.is_empty());
     }
 

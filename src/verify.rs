@@ -325,7 +325,14 @@ fn project_notes(project: &Project, declared: &[Declared], targets: &[Target]) -
         format!("{}: {verified}, not {other}", n.contract)
     });
     let paths = |paths: Vec<PathBuf>| paths.iter().map(|p| p.display().to_string()).collect();
+    let other_src = project
+        .other_src()
+        .map(|(src, foundry)| format!("{}, not {}", src.display(), foundry.display()));
     vec![
+        Note {
+            title: "Contracts were looked for in another directory than Foundry's",
+            items: other_src.into_iter().collect(),
+        },
         Note {
             title: "Specifications that were not verified",
             items: paths(skipped.specs),

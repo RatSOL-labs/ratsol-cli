@@ -248,6 +248,34 @@ fn another_contract_with_the_name_of_a_verified_one_is_named() {
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
 
+#[test]
+fn another_source_directory_than_foundrys_is_named() {
+    let dir = project();
+    let config = dir.path().join("ratsol.toml");
+    std::fs::create_dir(dir.path().join("src/decoy")).unwrap();
+    for name in ["Best.sol", "Store.sol"] {
+        let to = dir.path().join("src/decoy").join(name);
+        std::fs::copy(dir.path().join("src").join(name), to).unwrap();
+    }
+    std::fs::write(&config, "[project]\nsrc = \"src/decoy\"\n").unwrap();
+    let notes = "Contracts were looked for in another directory than Foundry's:\n  \
+                 src/decoy, not src\n\n\
+                 Verified, but another contract has the same name:\n  \
+                 Best: src/decoy/Best.sol, not src/Best.sol\n  \
+                 Store: src/decoy/Store.sol, not src/Store.sol\n";
+    let out = verify_without_solc(dir.path(), &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.ends_with(&format!("\n\n{notes}")), "{text}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+    let out = verify_without_solc(dir.path(), &["--json"]);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+    // the same directory as Foundry's, written in another way
+    std::fs::remove_dir_all(dir.path().join("src/decoy")).unwrap();
+    std::fs::write(&config, "[project]\nsrc = \"./src/../src/\"\n").unwrap();
+    let out = verify_without_solc(dir.path(), &["--json"]);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+}
+
 /// solc ends a `//` comment at a carriage return too.
 #[test]
 fn a_carriage_return_does_not_hide_a_contract() {
