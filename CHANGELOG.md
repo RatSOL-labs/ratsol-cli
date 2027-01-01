@@ -9,9 +9,34 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 
 ## Unreleased
 
+**`ratsol verify` in a project can now fail where it passed.** It exits with 1, also if every result is `PROVED`, if it skipped one of these without your permission:
+
+- a specification that no contract was verified against;
+- a contract that has the name of a verified one;
+- a directory that it did not search for them, because it is outside the project or cannot be read.
+
+Since 0.2.2 these were only listed after the results, so a CI job passed although the project's own `ratsol.toml` or `foundry.toml` had left a contract out.
+
+To adapt a CI job, run `ratsol verify` once and read the lists after the results. For each entry, either have it verified, such as with a `[[contract]]` entry, or allow it in the command, with one option for each file or directory:
+
+```bash
+ratsol verify --allow-skipped lib --allow-skipped spec/old/Vault.spec
+```
+
+A project with `src = "."` and libraries inside it needs `--allow-skipped lib` if a library has a contract with the name of a verified one. `ratsol verify` with a source file does not change.
+
 ### Fixed
 
 - **A misleading `PROVED` for memory that no gas pays for.** On chain, memory costs more the further out it is, so a call that uses an address such as `shl(200, 1)` always runs out of gas, whatever its gas limit. The core does not model gas and went on: a function with `log0(shl(200, 1), 1)` in inline assembly was `PROVED` to revert only if it is sent ether, and `DISPROVED` for a specification that says it always reverts. A contract is now `UNSUPPORTED` if its code or its constructor is known to use memory after the first 2^30 bytes (1 GiB), with a builtin in inline assembly or with an allocation such as `new bytes(2 ** 40)`. The address may come from a constant, arithmetic, a function or one of two branches. The reason names the place. An access of 0 bytes costs nothing and is not refused. An address or a length that depends on a parameter, storage or memory is not recognized, so `PROVED` still says nothing about running out of gas there. If you have a result for a contract with inline assembly that computes memory addresses, verify it again.
+
+### Added
+
+- `ratsol verify --allow-skipped <path>`, for a file or a directory, from the working directory. Allowed entries stay in the report and the JSON. Only the command line can allow them: `ratsol.toml` has no such setting, since whoever wrote the project decides what it says. A symbolic link in an allowed directory does not allow what it leads to elsewhere in the project, and the whole project cannot be allowed at once.
+
+### Changed
+
+- The JSON output for a project has `"schemaVersion": 2`, in the form of `schema/project-result.v2.schema.json`. It has a new list, `skipped`, with what was skipped and whether it is allowed, and `ok` is `false` if one of the entries is not. Programs that check for version 1 must accept 2. The results inside it, and the output for one source file, are still version 1.
+- A specification or a contract that is found through a linked directory of the project is listed at the place where it is, with the link after it.
 
 ## 0.2.2
 

@@ -50,7 +50,7 @@ pub fn visible(text: &str) -> String {
 
 /// What a person must know besides the results: a title, and what it is about.
 pub struct Note {
-    pub title: &'static str,
+    pub title: String,
     pub items: Vec<String>,
 }
 
@@ -318,8 +318,8 @@ mod tests {
 
     #[test]
     fn lists_the_notes() {
-        let note = |title, items: &[&str]| Note {
-            title,
+        let note = |title: &str, items: &[&str]| Note {
+            title: title.into(),
             items: items.iter().map(|i| i.to_string()).collect(),
         };
         assert_eq!(render_notes(&[note("Empty", &[])]), "");
@@ -340,7 +340,10 @@ mod tests {
         let shown = r"a\n1 contract: 1 PROVED\r\u{1b}[8m\u{9b}2J\u{202e}\u{200b}";
         assert_eq!(visible(name), shown);
         let items = vec![name.to_string()];
-        let text = render_notes(&[Note { title: "T", items }]);
+        let text = render_notes(&[Note {
+            title: "T".into(),
+            items,
+        }]);
         assert_eq!(text, format!("\nT:\n  {shown}\n"));
         let subject = Subject {
             contract: name,
