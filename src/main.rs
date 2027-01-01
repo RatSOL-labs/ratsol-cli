@@ -16,6 +16,7 @@ mod project;
 mod report;
 mod result;
 mod setup;
+mod skipped;
 mod solc;
 mod sources;
 mod spec_new;
@@ -48,7 +49,8 @@ enum Command {
     /// optimizer and remappings of the project's foundry.toml, then asks the Lean core (ratsol-lean)
     /// to prove that the contract's Yul meets the specification. If the proof leaves goals open, the
     /// core asks the pinned cvc5 (1.5.0) for a counterexample and replays it. Exits with 0 if every
-    /// result is PROVED and with 1 otherwise.
+    /// result is PROVED and, for a project, nothing was skipped that --allow-skipped does not allow,
+    /// and with 1 otherwise.
     Verify(VerifyArgs),
 
     /// Work with specifications.

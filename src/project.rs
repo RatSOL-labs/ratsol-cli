@@ -100,7 +100,7 @@ fn read_optional(path: &Path) -> Result<Option<String>, String> {
 }
 
 /// The absolute path `path` without `.` and `..`, which are resolved by name only.
-fn resolved(path: &Path) -> PathBuf {
+pub fn resolved(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
         match c {

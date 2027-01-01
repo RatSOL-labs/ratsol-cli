@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::skipped::Skipped;
+
 /// The schema version these types follow.
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -265,13 +267,14 @@ impl VerifyResult {
     }
 }
 
-/// The results of a project's contracts (`schema/project-result.v1.schema.json`).
+/// The results of a project's contracts (`schema/project-result.v2.schema.json`).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectResult {
     pub schema_version: u32,
     pub ratsol: Versions,
-    /// Whether there is a result and every one is PROVED: exactly then the exit code is 0.
+    /// Whether there is a result, every one is PROVED and everything in `skipped` is allowed: exactly
+    /// then the exit code is 0.
     pub ok: bool,
     /// The number of results with each status.
     pub summary: BTreeMap<Status, usize>,
@@ -279,6 +282,8 @@ pub struct ProjectResult {
     pub results: Vec<Box<RawValue>>,
     /// The contracts that were not verified because they have no specification.
     pub unspecified: Vec<Contract>,
+    /// What was passed over, whether or not it is allowed.
+    pub skipped: Vec<Skipped>,
 }
 
 /// What wrote the results.
@@ -296,18 +301,21 @@ impl ProjectResult {
         core: Option<String>,
         results: Vec<(Status, String)>,
         unspecified: Vec<Contract>,
+        skipped: Vec<Skipped>,
     ) -> Result<Self, String> {
         let mut summary = BTreeMap::from(Status::ALL.map(|s| (s, 0)));
         for (status, _) in &results {
             *summary.entry(*status).or_default() += 1;
         }
         Ok(ProjectResult {
-            schema_version: 1,
+            schema_version: 2,
             ratsol: Versions {
                 version: env!("CARGO_PKG_VERSION"),
                 core,
             },
-            ok: !results.is_empty() && summary[&Status::Proved] == results.len(),
+            ok: !results.is_empty()
+                && summary[&Status::Proved] == results.len()
+                && skipped.iter().all(|s| s.allowed),
             summary,
             results: results
                 .into_iter()
@@ -315,6 +323,7 @@ impl ProjectResult {
                 .collect::<Result<_, _>>()
                 .map_err(|e| format!("a result is not JSON: {e}"))?,
             unspecified,
+            skipped,
         })
     }
 }
@@ -324,6 +333,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use crate::skipped::Kind;
 
     fn fixture(name: &str) -> VerifyResult {
         let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -529,9 +539,9 @@ mod tests {
 
     /// A project's result as JSON, checked against its schema.
     fn project_json(results: Vec<(Status, String)>, unspecified: Vec<Contract>) -> Value {
-        let result = ProjectResult::new(None, results, unspecified).unwrap();
+        let result = ProjectResult::new(None, results, unspecified, vec![]).unwrap();
         let json = serde_json::to_value(&result).unwrap();
-        let path = "/schema/project-result.v1.schema.json";
+        let path = "/schema/project-result.v2.schema.json";
         let schema = std::fs::read_to_string([env!("CARGO_MANIFEST_DIR"), path].concat()).unwrap();
         let schema: Value = serde_json::from_str(&schema).unwrap();
         jsonschema::validate(&schema, &json).unwrap();
@@ -560,8 +570,30 @@ mod tests {
         assert_eq!(project_json(vec![], vec![])["ok"], false);
 
         // a result is as the core wrote it
-        let result = ProjectResult::new(None, vec![proved], vec![]).unwrap();
+        let result = ProjectResult::new(None, vec![proved], vec![], vec![]).unwrap();
         let text = serde_json::to_string(&result).unwrap();
         assert!(text.contains("{\"b\": 1, \"a\": 2}"), "{text}");
+    }
+
+    #[test]
+    fn what_was_skipped_fails_unless_it_is_allowed() {
+        let skipped = |allowed| Skipped {
+            kind: Kind::Specification,
+            path: "spec/Vault.spec".into(),
+            through: None,
+            contract: None,
+            verified: None,
+            allowed,
+            places: vec![],
+        };
+        for (all, ok) in [
+            (vec![], true),
+            (vec![skipped(true)], true),
+            (vec![skipped(true), skipped(false)], false),
+        ] {
+            let proved = (Status::Proved, "{}".to_string());
+            let result = ProjectResult::new(None, vec![proved], vec![], all).unwrap();
+            assert_eq!(result.ok, ok);
+        }
     }
 }

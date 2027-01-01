@@ -16,7 +16,7 @@ pub struct Found {
 }
 
 /// Where the file or directory `path` really is, without links, or `path` if it leads nowhere.
-fn real(path: &Path) -> PathBuf {
+pub fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 

@@ -9,6 +9,7 @@ use crate::paths::{Home, find_program, variable};
 use crate::project::{self, Project, Target};
 use crate::report::Note;
 use crate::result::{Contract, ProjectResult, Status, VerifyResult};
+use crate::skipped::{Allowed, Kind, Skipped};
 use crate::sources::Declared;
 use crate::{cvc5, lean, lean_core, report, solc};
 
@@ -43,9 +44,16 @@ pub struct VerifyArgs {
     lean_dir: Option<PathBuf>,
 
     /// Print the result as JSON (schema/verify-result.v1.schema.json in ratsol-lean), or without a
-    /// source file, the results of the project (schema/project-result.v1.schema.json in ratsol-cli).
+    /// source file, the results of the project (schema/project-result.v2.schema.json in ratsol-cli).
     #[arg(long)]
     json: bool,
+
+    /// A file or directory that the verification of a project may skip, from the working directory.
+    /// Give the option once for each path. Without it, the command fails if it skipped a
+    /// specification, a contract with the name of a verified one, or a directory that may have one.
+    /// What is allowed is still reported. Nothing in the project can allow it instead.
+    #[arg(long, value_name = "PATH", conflicts_with = "source")]
+    allow_skipped: Vec<PathBuf>,
 
     /// Keep the working directory (solc's output, the Lean file) and print its path.
     #[arg(long)]
@@ -310,57 +318,118 @@ fn moved_specs<'a>(
         .collect();
     items.dedup();
     Note {
-        title: "Verified against a specification that is not at the usual place",
+        title: "Verified against a specification that is not at the usual place".into(),
         items,
     }
 }
 
-/// What the results of `targets` do not say about the project's specifications and about the
-/// contracts it has, of which `declared` are known.
-fn project_notes(project: &Project, declared: &[Declared], targets: &[Target]) -> Vec<Note> {
-    let skipped = project.skipped(targets);
+/// What the verification of `targets` passed over in the project, of whose contracts `declared` are
+/// known.
+fn skipped(
+    project: &Project,
+    declared: &[Declared],
+    targets: &[Target],
+    allowed: &Allowed,
+) -> Vec<Skipped> {
+    let specs = project.skipped(targets);
     let (namesakes, unsearched) = project.namesakes(declared, targets);
-    let namesakes = namesakes.iter().map(|n| {
-        let (verified, other) = (n.verified.display(), n.other.display());
-        format!("{}: {verified}, not {other}", n.contract)
+    let all = |kind, paths: Vec<PathBuf>| {
+        paths
+            .into_iter()
+            .map(move |path| allowed.skipped(kind, &path))
+    };
+    let namesakes = namesakes.into_iter().map(|n| Skipped {
+        contract: Some(n.contract),
+        verified: Some(n.verified.display().to_string()),
+        ..allowed.skipped(Kind::Contract, &n.other)
     });
-    let paths = |paths: Vec<PathBuf>| paths.iter().map(|p| p.display().to_string()).collect();
+    all(Kind::Specification, specs.specs)
+        .chain(all(Kind::UnsearchedForSpecifications, specs.unsearched))
+        .chain(namesakes)
+        .chain(all(Kind::UnsearchedForContracts, unsearched))
+        .collect()
+}
+
+/// What the results of `targets` do not say about the project: what was `skipped`, and what
+/// `ratsol.toml` changes.
+fn project_notes(
+    project: &Project,
+    targets: &[Target],
+    skipped: &[Skipped],
+    allowed: &Allowed,
+) -> Vec<Note> {
+    let of_kind = |kind, is_allowed| {
+        let title = match kind {
+            Kind::Specification => "Specifications that were not verified",
+            Kind::UnsearchedForSpecifications => {
+                "Not searched for specifications, outside the project or unreadable"
+            }
+            Kind::Contract => "Verified, but another contract has the same name",
+            Kind::UnsearchedForContracts => {
+                "Not searched for contracts of the same name, outside the project or unreadable"
+            }
+        };
+        let skipped = skipped
+            .iter()
+            .filter(|s| s.kind == kind && s.allowed == is_allowed);
+        let items = skipped.map(|s| match (&s.contract, &s.verified) {
+            (Some(contract), Some(verified)) => {
+                format!("{contract}: {verified}, not {}", s.shown())
+            }
+            _ => s.shown(),
+        });
+        Note {
+            title: if is_allowed {
+                format!("Allowed with --allow-skipped: {title}")
+            } else {
+                title.into()
+            },
+            items: items.collect(),
+        }
+    };
     let other_src = project
         .other_src()
         .map(|(src, foundry)| format!("{}, not {}", src.display(), foundry.display()));
     vec![
         Note {
-            title: "Contracts were looked for in another directory than Foundry's",
+            title: "Contracts were looked for in another directory than Foundry's".into(),
             items: other_src.into_iter().collect(),
         },
-        Note {
-            title: "Specifications that were not verified",
-            items: paths(skipped.specs),
-        },
-        Note {
-            title: "Not searched for specifications, outside the project or unreadable",
-            items: paths(skipped.unsearched),
-        },
+        of_kind(Kind::Specification, false),
+        of_kind(Kind::UnsearchedForSpecifications, false),
         moved_specs(
             project,
             targets.iter().map(|t| (t.contract.as_str(), &*t.spec)),
         ),
+        of_kind(Kind::Contract, false),
+        of_kind(Kind::UnsearchedForContracts, false),
+        of_kind(Kind::Specification, true),
+        of_kind(Kind::UnsearchedForSpecifications, true),
+        of_kind(Kind::Contract, true),
+        of_kind(Kind::UnsearchedForContracts, true),
         Note {
-            title: "Verified, but another contract has the same name",
-            items: namesakes.collect(),
-        },
-        Note {
-            title: "Not searched for contracts of the same name, outside the project or unreadable",
-            items: paths(unsearched),
+            title: "Given with --allow-skipped, but nothing was skipped there".into(),
+            items: allowed.unused(skipped),
         },
     ]
 }
 
-/// Prints `notes` at the end of the report, unless the output is JSON, whose format has no place for
-/// them, and on stderr, so that they are seen when the output goes to a file. A terminal that shows
-/// both gets them once.
-fn print_notes(args: &VerifyArgs, notes: &[Note]) {
-    let text = report::render_notes(notes);
+/// Why the command fails whatever the results are, if something in `skipped` is not allowed.
+fn refusal(skipped: &[Skipped]) -> String {
+    match skipped.iter().filter(|s| !s.allowed).count() {
+        0 => String::new(),
+        n => format!(
+            "\nFailed, whatever the results are: {n} skipped without permission, as listed above. \
+             Have each verified, or allow it with --allow-skipped <file or directory>.\n"
+        ),
+    }
+}
+
+/// Prints `notes` and then `last` at the end of the report, unless the output is JSON, which has no
+/// place for all of them, and on stderr, so that they are seen when the output goes to a file. A
+/// terminal that shows both gets them once.
+fn print_notes(args: &VerifyArgs, notes: &[Note], last: &str) {
+    let text = report::render_notes(notes) + last;
     if !args.json {
         print!("{text}");
     }
@@ -417,7 +486,7 @@ fn verify_source(args: &VerifyArgs, source: &Path) -> ExitCode {
         };
         print!("{}", report::render(&subject, &outcome.result));
     }
-    print_notes(args, &notes);
+    print_notes(args, &notes, "");
     exit_code(proved)
 }
 
@@ -474,9 +543,9 @@ fn verify_target(
     outcome
 }
 
-/// Verifies the contracts of `project`. Returns whether there is one and every one is proved, or why
-/// nothing could be verified.
-fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> {
+/// Verifies the contracts of `project`. Returns whether there is one, every one is proved and nothing
+/// was passed over that is not `allowed`, or why nothing could be verified.
+fn verify_project(args: &VerifyArgs, project: &Project, allowed: &Allowed) -> Result<bool, String> {
     let declared = project.declared()?;
     let targets = project.targets(&declared)?;
     let unspecified = project.unspecified(&declared, &targets);
@@ -496,15 +565,17 @@ fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> 
             results.push((outcome.result.status, outcome.json()));
         }
     }
-    let notes = project_notes(project, &declared, &targets);
+    let skipped = skipped(project, &declared, &targets, allowed);
+    let notes = project_notes(project, &targets, &skipped, allowed);
+    let refusal = refusal(&skipped);
     if args.json {
-        print_notes(args, &notes);
+        print_notes(args, &notes, &refusal);
         let core = tools.ok().and_then(|t| lean_core::head(&t.lean_dir));
         let unspecified = unspecified.into_iter().map(|d| Contract {
             source: d.source.display().to_string(),
             name: d.name.clone(),
         });
-        let result = ProjectResult::new(core, results, unspecified.collect())?;
+        let result = ProjectResult::new(core, results, unspecified.collect(), skipped)?;
         print_json(&result);
         return Ok(result.ok);
     }
@@ -515,12 +586,14 @@ fn verify_project(args: &VerifyArgs, project: &Project) -> Result<bool, String> 
         .iter()
         .map(|d| format!("{} ({})", d.name, d.source.display()));
     let unspecified = Note {
-        title: "Not verified, without a specification",
+        title: "Not verified, without a specification".into(),
         items: unspecified.collect(),
     };
     print!("{}", report::render_notes(&[unspecified]));
-    print_notes(args, &notes);
-    Ok(!statuses.is_empty() && statuses.iter().all(|s| *s == Status::Proved))
+    print_notes(args, &notes, &refusal);
+    Ok(!statuses.is_empty()
+        && statuses.iter().all(|s| *s == Status::Proved)
+        && skipped.iter().all(|s| s.allowed))
 }
 
 fn print_json(result: &ProjectResult) {
@@ -532,9 +605,16 @@ pub fn verify(args: &VerifyArgs) -> ExitCode {
     if let Some(source) = &args.source {
         return verify_source(args, source);
     }
-    let project = match working_dir().and_then(|dir| project_in(&dir)) {
-        Ok(Some(project)) => Ok(project),
-        Ok(None) => {
+    let found = working_dir().and_then(|dir| Ok((project_in(&dir)?, dir)));
+    let project = match found {
+        Ok((Some(project), dir)) => match Allowed::new(&project.root, &dir, &args.allow_skipped) {
+            Ok(allowed) => Ok((project, allowed)),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::from(2);
+            }
+        },
+        Ok((None, _)) => {
             eprintln!(
                 "error: there is no foundry.toml or ratsol.toml in this directory or above it: run \
                  ratsol verify in a project, or give it a source file"
@@ -543,14 +623,15 @@ pub fn verify(args: &VerifyArgs) -> ExitCode {
         }
         Err(e) => Err(e),
     };
-    match project.and_then(|project| verify_project(args, &project)) {
+    match project.and_then(|(project, allowed)| verify_project(args, &project, &allowed)) {
         Ok(proved) => exit_code(proved),
         Err(e) => {
             eprintln!("error: {e}");
             if args.json {
                 let error = Outcome::error(e);
                 let results = vec![(Status::Error, error.json())];
-                print_json(&ProjectResult::new(None, results, vec![]).expect("the result is JSON"));
+                let result = ProjectResult::new(None, results, vec![], vec![]);
+                print_json(&result.expect("the result is JSON"));
             }
             ExitCode::FAILURE
         }
