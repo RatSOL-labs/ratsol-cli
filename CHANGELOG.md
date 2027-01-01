@@ -9,14 +9,15 @@ Versions are `MAJOR.MINOR.PATCH`. While the major version is 0, `ratsol` is a be
 
 ## 0.2.3
 
-A fix from the security review of 0.2.0: `ratsol` relies less on the library of the SMT solver cvc5, which Lean loads to find proofs. No feature is added.
+Fixes from the security review of 0.2.0: `ratsol` relies less on the library of the SMT solver cvc5, which Lean loads to find proofs, and is stricter about inline assembly. No feature is added.
 
-To upgrade, run `cargo install` with the tag of this release, then `ratsol setup`. Specifications, commands, `ratsol.toml` files, exit codes and the form of the JSON output are the same. There is no sign that the library was ever changed, so this fix is no reason to verify again.
+To upgrade, run `cargo install` with the tag of this release, then `ratsol setup`. Specifications, commands, `ratsol.toml` files, exit codes and the form of the JSON output are the same. Some contracts with inline assembly can now be `UNSUPPORTED`.
 
 ### Fixed
 
 - `ratsol setup` stops if the cvc5 library that the core loads is not the expected one. The build downloads it from GitHub, where the owner of a release can replace its files, and it was not checked. The SHA-256 of each archive is now part of the build. The earlier versions do not check it, also when they are installed anew. There is no sign that an archive was changed.
 - A result is `PROVED` only if the finished proof passes a second check without that library, whose native code runs inside the process that checks the proof. The proof must be of the expected statements and depend only on the three standard axioms. Until now, the second check only replayed the proof through the kernel, and took the statement and the axioms from the first process. It takes a few seconds more for each proved contract.
+- The check that a contract with inline assembly reads no calldata outside its functions' arguments is stricter. A contract that it refuses is `UNSUPPORTED`, as before. Contracts without inline assembly are not affected.
 
 ## 0.2.2
 
