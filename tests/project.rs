@@ -70,7 +70,7 @@ fn results(out: &Output) -> Value {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     };
     let json: Value = serde_json::from_slice(&out.stdout).expect("the output is JSON");
-    let schema = manifest_dir().join("schema/project-result.v1.schema.json");
+    let schema = manifest_dir().join("schema/project-result.v2.schema.json");
     jsonschema::validate(&read(schema), &json).unwrap();
     let schema = read(lean_dir().join("schema/verify-result.v1.schema.json"));
     for result in json["results"].as_array().unwrap() {
@@ -126,6 +126,14 @@ fn a_misspelled_setting_is_an_error() {
     assert!(err.contains("unknown field `max_heartbeat`"), "{err}");
 }
 
+/// The end of the notes if `n` were skipped and not allowed.
+fn refusal(n: usize) -> String {
+    format!(
+        "\nFailed, whatever the results are: {n} skipped without permission, as listed above. Have \
+         each verified, or allow it with --allow-skipped <file or directory>.\n"
+    )
+}
+
 /// The notes on specifications hold whatever the results are, so these tests need no solc: without
 /// one, every result is an ERROR.
 fn verify_without_solc(cwd: &Path, args: &[&str]) -> Output {
@@ -136,7 +144,8 @@ fn verify_without_solc(cwd: &Path, args: &[&str]) -> Output {
 #[test]
 fn a_specification_that_is_not_verified_is_named() {
     let dir = project();
-    let notes = "Specifications that were not verified:\n  spec/Store.spec\n";
+    let notes =
+        "Specifications that were not verified:\n  spec/Store.spec\n".to_string() + &refusal(1);
     let config = "[[contract]]\nname = \"Best\"\n";
     std::fs::write(dir.path().join("ratsol.toml"), config).unwrap();
     let out = verify_without_solc(dir.path(), &[]);
@@ -144,11 +153,11 @@ fn a_specification_that_is_not_verified_is_named() {
     assert!(text.ends_with(&format!("\n\n{notes}")), "{text}");
     // also when the report goes to a file
     assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
-    // the format of the JSON has no place for it
+    // and for a person who reads the JSON's log
     let out = verify_without_solc(dir.path(), &["--json"]);
     assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
     let json: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let schema = manifest_dir().join("schema/project-result.v1.schema.json");
+    let schema = manifest_dir().join("schema/project-result.v2.schema.json");
     let schema = serde_json::from_str(&std::fs::read_to_string(schema).unwrap()).unwrap();
     jsonschema::validate(&schema, &json).unwrap();
     assert_eq!(json["results"].as_array().unwrap().len(), 1);
@@ -156,6 +165,191 @@ fn a_specification_that_is_not_verified_is_named() {
         json["unspecified"],
         json!([{ "source": "src/Store.sol", "name": "Free" }])
     );
+    assert_eq!(
+        json["skipped"],
+        json!([skipped_json("specification", "spec/Store.spec", false)])
+    );
+}
+
+/// The entry of the JSON for what was skipped at `path` and is not a contract.
+fn skipped_json(kind: &str, path: &str, allowed: bool) -> Value {
+    json!({ "kind": kind, "path": path, "contract": null, "verified": null, "allowed": allowed })
+}
+
+#[test]
+fn what_is_allowed_is_still_named() {
+    let dir = project();
+    let config = "[[contract]]\nname = \"Best\"\n";
+    std::fs::write(dir.path().join("ratsol.toml"), config).unwrap();
+    std::fs::create_dir(dir.path().join("src/core")).unwrap();
+    let copy = dir.path().join("src/core/Best.t.sol");
+    std::fs::copy(dir.path().join("src/Best.sol"), copy).unwrap();
+    let specs = "Specifications that were not verified:\n  spec/Store.spec\n";
+    let contracts = "Verified, but another contract has the same name:\n  \
+                     Best: src/Best.sol, not src/core/Best.t.sol\n";
+    let allowed = "Allowed with --allow-skipped: ";
+    let (spec, core) = ("spec/Store.spec", "src/core");
+    for (paths, notes) in [
+        (vec![], format!("{specs}\n{contracts}{}", refusal(2))),
+        (
+            vec![spec],
+            format!("{contracts}\n{allowed}{specs}{}", refusal(1)),
+        ),
+        (
+            vec![core, spec],
+            format!("{allowed}{specs}\n{allowed}{contracts}"),
+        ),
+        (
+            vec![core, spec, "src/cor"],
+            format!(
+                "{allowed}{specs}\n{allowed}{contracts}\n\
+                 Given with --allow-skipped, but nothing was skipped there:\n  src/cor\n"
+            ),
+        ),
+    ] {
+        let args: Vec<_> = paths.iter().flat_map(|p| ["--allow-skipped", p]).collect();
+        let out = verify_without_solc(dir.path(), &args);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.ends_with(&format!("\n\n{notes}")), "{text}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+        let out = verify_without_solc(dir.path(), &[&args[..], &["--json"]].concat());
+        assert_eq!(String::from_utf8_lossy(&out.stderr), notes);
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let contract = json!({
+            "kind": "contract",
+            "path": "src/core/Best.t.sol",
+            "contract": "Best",
+            "verified": "src/Best.sol",
+            "allowed": paths.contains(&core),
+        });
+        let spec = skipped_json("specification", spec, paths.contains(&spec));
+        assert_eq!(json["skipped"], json!([spec, contract]));
+    }
+}
+
+/// Whoever wrote the project must not be able to allow what it makes `ratsol` skip.
+#[test]
+fn the_project_cannot_allow_what_is_skipped() {
+    let dir = project();
+    let write = |path: &str, text: &str| std::fs::write(dir.path().join(path), text).unwrap();
+    let entry = "[[contract]]\nname = \"Best\"\n";
+    for key in ["allow_skipped", "allow-skipped"] {
+        let setting = format!("{key} = [\"spec/Store.spec\"]\n");
+        for config in [
+            format!("{setting}{entry}"),
+            format!("[project]\n{setting}{entry}"),
+            format!("[verify]\n{setting}{entry}"),
+            format!("{entry}{setting}"),
+        ] {
+            write("ratsol.toml", &config);
+            let out = verify_without_solc(dir.path(), &["--json"]);
+            assert_eq!(out.status.code(), Some(1));
+            let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(json["ok"], false);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains(&format!("unknown field `{key}`")), "{err}");
+        }
+        // Foundry's file may have any key
+        write("ratsol.toml", entry);
+        let foundry = dir.path().join("foundry.toml");
+        let text = std::fs::read_to_string(&foundry).unwrap();
+        write("foundry.toml", &format!("{text}\n{setting}"));
+        let out = verify_without_solc(dir.path(), &["--json"]);
+        write("foundry.toml", &text);
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["skipped"][0]["allowed"], false, "{json:#}");
+    }
+}
+
+#[test]
+fn a_path_that_allows_everything_is_a_usage_error() {
+    let dir = project();
+    for args in [
+        &["--allow-skipped", "."][..],
+        &["--allow-skipped", "/"],
+        &["--allow-skipped", ""],
+        &["--allow-skipped"],
+        // one contract is named, so nothing is skipped
+        &["src/Best.sol", "--allow-skipped", "lib"],
+    ] {
+        let out = verify_without_solc(dir.path(), args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty());
+    }
+}
+
+/// With `src = "."`, the contracts of the libraries are in the source directory.
+#[test]
+fn a_library_in_the_source_directory_can_be_allowed() {
+    let dir = project();
+    let foundry = dir.path().join("foundry.toml");
+    let text = std::fs::read_to_string(&foundry).unwrap();
+    let text = text.replace("src = \"src\"", "src = \".\"");
+    std::fs::write(&foundry, text).unwrap();
+    let from = dir.path().join("src/Best.sol");
+    std::fs::copy(from, dir.path().join("lib/helpers/Best.sol")).unwrap();
+    for (args, allowed) in [
+        (&["--json"][..], false),
+        (&["--json", "--allow-skipped", "lib"], true),
+    ] {
+        let out = verify_without_solc(dir.path(), args);
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["skipped"].as_array().unwrap().len(), 1, "{json:#}");
+        assert_eq!(json["skipped"][0]["path"], "lib/helpers/Best.sol");
+        assert_eq!(json["skipped"][0]["allowed"], allowed);
+    }
+}
+
+/// A directory with a `lake` that writes the result of a proof, whatever it is asked to verify.
+#[cfg(unix)]
+fn lake_that_proves() -> TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let lake = dir.path().join("lake");
+    let proved = manifest_dir().join("tests/fixtures/owner-proved.json");
+    let text = format!(
+        "#!/bin/sh\nwhile [ \"$1\" != --output ]; do shift; done\ncp '{}' \"$2\"\n",
+        proved.display()
+    );
+    std::fs::write(&lake, text).unwrap();
+    std::fs::set_permissions(&lake, PermissionsExt::from_mode(0o755)).unwrap();
+    let core = dir.path().join("Ratsol/Verify");
+    std::fs::create_dir_all(&core).unwrap();
+    std::fs::write(core.join("Main.lean"), "").unwrap();
+    dir
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs solc 0.8.39"]
+fn what_is_skipped_decides_the_exit_code_if_all_is_proved() {
+    let (dir, lake) = (project(), lake_that_proves());
+    let config = "[[contract]]\nname = \"Best\"\n";
+    std::fs::write(dir.path().join("ratsol.toml"), config).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let path = [lake.path().to_path_buf()]
+        .into_iter()
+        .chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(path).unwrap();
+    for (allowed, code) in [
+        (&[][..], 1),
+        (&["--allow-skipped", "spec/Best.spec"], 1),
+        (&["--allow-skipped", "spec/Store.spec"], 0),
+    ] {
+        for json in [&[][..], &["--json"]] {
+            let out = verify(dir.path(), &[allowed, json].concat())
+                .env("PATH", &path)
+                .env("RATSOL_LEAN_DIR", lake.path())
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{out:?}");
+            if !json.is_empty() {
+                let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+                assert_eq!(json["ok"], code == 0);
+                assert_eq!(json["summary"]["PROVED"], 1);
+            }
+        }
+    }
 }
 
 #[test]
@@ -195,7 +389,7 @@ name = "Store"
                  Best: weak\\u{1b}[2J/Best.spec, not spec/Best.spec\n";
     let skipped = "Specifications that were not verified:\n  spec/Best.spec\n\n";
     for (args, notes) in [
-        (&[][..], format!("{skipped}{moved}")),
+        (&[][..], format!("{skipped}{moved}{}", refusal(1))),
         (&["src/Best.sol"], moved.to_string()),
     ] {
         let out = verify_without_solc(dir.path(), args);
@@ -222,7 +416,8 @@ fn another_contract_with_the_name_of_a_verified_one_is_named() {
     };
     let notes = |other: &str| {
         format!(
-            "Verified, but another contract has the same name:\n  Best: src/Best.sol, not {other}\n"
+            "Verified, but another contract has the same name:\n  Best: src/Best.sol, not {other}\n{}",
+            refusal(1)
         )
     };
     let check = |notes: &str| {
@@ -262,7 +457,9 @@ fn another_source_directory_than_foundrys_is_named() {
                  src/decoy, not src\n\n\
                  Verified, but another contract has the same name:\n  \
                  Best: src/decoy/Best.sol, not src/Best.sol\n  \
-                 Store: src/decoy/Store.sol, not src/Store.sol\n";
+                 Store: src/decoy/Store.sol, not src/Store.sol\n"
+        .to_string()
+        + &refusal(2);
     let out = verify_without_solc(dir.path(), &[]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.ends_with(&format!("\n\n{notes}")), "{text}");
@@ -342,8 +539,10 @@ fn reports_only_the_listed_contracts() {
     assert!(text.starts_with(first), "{text}");
     let last = "\n\n1 contract: 1 UNSUPPORTED\n\nNot verified, without a specification:\n  \
                 Free (src/Store.sol)\n\nSpecifications that were not verified:\n  \
-                spec/Best.spec\n";
-    assert!(text.ends_with(last), "{text}");
+                spec/Best.spec\n"
+        .to_string()
+        + &refusal(1);
+    assert!(text.ends_with(&last), "{text}");
 }
 
 #[test]

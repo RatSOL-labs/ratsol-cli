@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/RatSOL-labs/ratsol-cli/blob/main/schema/project-result.v2.schema.json",
+  "title": "The results of ratsol verify for a project, version 2",
+  "description": "What `ratsol verify --json` prints without a source file.",
+  "type": "object",
+  "required": ["schemaVersion", "ratsol", "ok", "summary", "results", "unspecified", "skipped"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 2 },
+    "ratsol": {
+      "type": "object",
+      "required": ["version", "core"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "type": "string", "description": "The version of the ratsol command." },
+        "core": {
+          "type": ["string", "null"],
+          "description": "The git commit of the Lean core that wrote the results; null if it is not known, as when no core was found."
+        }
+      }
+    },
+    "ok": {
+      "type": "boolean",
+      "description": "Whether there is a result, every one is PROVED, and everything in skipped is allowed: true exactly when the exit code is 0."
+    },
+    "summary": {
+      "type": "object",
+      "description": "The number of results with each status.",
+      "required": ["PROVED", "DISPROVED", "UNKNOWN", "UNSUPPORTED", "ERROR"],
+      "additionalProperties": false,
+      "properties": {
+        "PROVED": { "$ref": "#/$defs/count" },
+        "DISPROVED": { "$ref": "#/$defs/count" },
+        "UNKNOWN": { "$ref": "#/$defs/count" },
+        "UNSUPPORTED": { "$ref": "#/$defs/count" },
+        "ERROR": { "$ref": "#/$defs/count" }
+      }
+    },
+    "results": {
+      "type": "array",
+      "description": "One result per contract: in the order ratsol.toml lists them, or else by name. Each follows schema/verify-result.v1.schema.json in ratsol-lean. The contract is null if no source file declares the one a specification is for.",
+      "items": { "type": "object" }
+    },
+    "unspecified": {
+      "type": "array",
+      "description": "The contracts of the project that were not verified because they have no specification. They do not change ok.",
+      "items": {
+        "type": "object",
+        "required": ["source", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "source": { "type": "string" },
+          "name": { "type": "string" }
+        }
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "description": "What was found in the project and passed over, although it may matter for the results: specifications that no contract was verified against, contracts with the name of a verified one, and where there may be more of them. ok is false if one of them is not allowed.",
+      "items": {
+        "type": "object",
+        "required": ["kind", "path", "contract", "verified", "allowed"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": ["specification", "contract", "unsearchedForSpecifications", "unsearchedForContracts"],
+            "description": "specification: a specification that was not verified. contract: a contract that was not verified, though one with its name was. The others: a directory, or a file, that was not searched because it is outside the project or cannot be read."
+          },
+          "path": {
+            "type": "string",
+            "description": "The file or directory, from the project's root, and not through a link to a directory of the project."
+          },
+          "contract": {
+            "type": ["string", "null"],
+            "description": "The contract's name; null if kind is not contract."
+          },
+          "verified": {
+            "type": ["string", "null"],
+            "description": "The file of the contract with that name that was verified; null if kind is not contract."
+          },
+          "allowed": {
+            "type": "boolean",
+            "description": "Whether --allow-skipped allows it. Nothing in the project can."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 }
+  }
+}

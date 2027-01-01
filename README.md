@@ -91,10 +91,11 @@ The theorem about the deployment is listed after the one about the functions.
 | `--cvc5 <path>` | The `cvc5` binary, to look for a counterexample; defaults to `$RATSOL_CVC5`, then to the one `ratsol setup` installed, then to `cvc5` on `PATH`. Without one, a contract that is not proved is `UNKNOWN`, never `DISPROVED` |
 | `--lean-dir <dir>` | A built checkout of ratsol-lean; defaults to `$RATSOL_LEAN_DIR`, then to the core `ratsol setup` installed |
 | `--json` | Print the result, or the results of a project, as JSON instead of a report |
+| `--allow-skipped <path>` | *Not released yet.* A file or directory that the verification of a project may skip, from the working directory; give the option once for each. Not with a source file. See [below](#what-was-skipped) |
 | `--keep-work-dir` | Keep the working directory (`solc`'s output, the Lean file) and print its path |
 | `--max-heartbeats <n>` | The heartbeat limit for the proof; defaults to `verify.max_heartbeats` in `ratsol.toml`, then to 10000000 |
 
-`ratsol verify` exits with 0 if every result is `PROVED` and with 1 otherwise. A usage error exits with 2.
+`ratsol verify` exits with 0 if every result is `PROVED` and with 1 otherwise. A usage error exits with 2. In the next release, a project also exits with 1 if something was [skipped](#what-was-skipped) without permission.
 
 In a project, the source is named by its path from the project's root and compiled with the project's settings, as described below. Outside one, it is named by its path as given and compiled with the optimizer on and 200 runs. `solc` writes that name into the Yul and the metadata, so the hashes in the report depend on it.
 
@@ -118,13 +119,33 @@ Not verified, without a specification:
 
 The contracts without a specification do not change the exit code. Foundry's tests and scripts (`.t.sol`, `.s.sol`), abstract contracts, interfaces and libraries are not among them. A specification whose contract no file in `src` declares, or several do, is an `ERROR`. If no contract has a specification, the command exits with 1.
 
-The report also lists what may be missing from it. The lists are on stderr too, for when the report goes to a file, and only there with `--json`. They do not change the exit code either:
+The report also lists what may be missing from it. The lists are on stderr too, for when the report goes to a file, and only there with `--json`. Up to 0.2.2, they do not change the exit code either; for the next release, see [What was skipped](#what-was-skipped):
 
 - the specifications that were not verified: every other `.spec` file in the specification directory, in `spec` and in the directories inside them, and those in the rest of the project that start with `spec <Name>`, except in `lib`, `node_modules` and `.git`. Such a contract may be missing from the `[[contract]]` entries of `ratsol.toml`;
 - the contracts verified against a specification that is not at the usual place, because their `[[contract]]` entry gives another;
 - the directory the contracts are looked for in, if `src` in `ratsol.toml` sets another than Foundry's;
 - the contracts of the project that are not verified but have the name of one that is. They may be outside `src`, in a directory that `libs` lists, in a hidden or linked directory, in a test or a script, or in another file than the `source` of a `[[contract]]` entry. Outside `src`, those in `lib`, `node_modules` and `.git` are left out, and so are links out of the project;
 - the directories in `src`, or in Foundry's source directory, that were not searched for such contracts, because they are links out of the project or cannot be read.
+
+#### What was skipped
+
+> This section describes `main`. It is not in a release yet.
+
+`ratsol verify` in a project exits with 1, also if every result is `PROVED`, if it skipped one of these: a specification that was not verified, a contract with the name of a verified one, or a directory that was not searched for them. The project's own files decide what is verified, so without this, a project that someone else wrote could hide a contract that breaks its specification. The other two lists, on a specification at another place and on `src`, do not change the exit code. If `src` leads to a copy of a contract, the real one has the same name and is skipped.
+
+To allow what was skipped, name it in the command, with one option for each file or directory:
+
+```bash
+ratsol verify --allow-skipped lib --allow-skipped spec/old/Vault.spec
+```
+
+- A path is relative to the working directory. The report gives paths from the project's root, so run the command there to copy them.
+- A directory allows everything in it, also what is added later, so name the smallest one that does. `lib` does not allow `library`. The whole project, such as `.`, is a usage error.
+- `..` is resolved by name, and a link is not followed: a directory does not allow what a link in it leads to elsewhere in the project. The report names such a file by the place where it is, which is the path to allow.
+- What is allowed is still listed, and so is a path that allowed nothing. That does not change the exit code.
+- Nothing in the project can allow it: there is no such key in `ratsol.toml`.
+
+**In CI**, add the option to the command of the job for what you reviewed. A project with `src = "."` has its libraries in the source directory, and usually needs `--allow-skipped lib`.
 
 The contracts are compiled with the settings of `foundry.toml`, from `[profile.default]` and the profile that `$FOUNDRY_PROFILE` names, so that the Yul that is proved is the Yul `forge build` produces:
 
@@ -157,6 +178,12 @@ spec = "spec/Vault.spec"     # defaults to <name>.spec where the specifications 
 ```
 
 With `--json`, the output is one object, in the form of [`schema/project-result.v1.schema.json`](schema/project-result.v1.schema.json): `ok`, which is `true` exactly when the exit code is 0, the number of results with each status, each contract's result as the core wrote it, and the contracts without a specification.
+
+On `main`, for the next release, the form is [`schema/project-result.v2.schema.json`](schema/project-result.v2.schema.json), with `"schemaVersion": 2` and a list `skipped`: the `kind` of each entry, its `path`, whether it is `allowed`, and for a contract its name and the file of the `verified` one. `ok` is `false` if an entry is not allowed. This lists the paths to review:
+
+```bash
+ratsol verify --json | jq -r '.skipped[] | select(.allowed | not) | .path'
+```
 
 An environment variable that is empty counts as unset.
 
@@ -226,6 +253,8 @@ This layer passes raw inputs to the Lean core and never transforms anything that
 | `src/project.rs` | A project's root, `ratsol.toml`, and which contracts to verify |
 | `src/foundry.rs` | The settings in `foundry.toml`, and the remappings |
 | `src/sources.rs` | Finding the contracts the sources declare |
+| `src/specs.rs` | Finding the specifications of a project |
+| `src/skipped.rs` | What was skipped, and what `--allow-skipped` allows |
 | `src/spec_new.rs` | Writing the skeleton for `ratsol spec new` |
 | `src/setup.rs` | `ratsol setup` |
 | `src/doctor.rs` | `ratsol doctor` |
