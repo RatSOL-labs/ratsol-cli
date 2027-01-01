@@ -31,6 +31,7 @@ A project with `src = "."` and libraries inside it needs `--allow-skipped lib` i
 
 ### Added
 
+- **The zero address in specifications.** `address(0)` can be compared with another address, as in `reverts_if to == address(0);`, be an argument of `emits`, as in `emits Transfer(address(0), to, amount);`, and be a key of a mapping, as in `balanceOf[address(0)]` and `allowance[address(0)][spender]`. Until now, no specification could describe a function that checks for the zero address. Other addresses still have no literal, and `to == 0` is still an error.
 - `ratsol verify --allow-skipped <path>`, for a file or a directory, from the working directory. Allowed entries stay in the report and the JSON. Only the command line can allow them: `ratsol.toml` has no such setting, since whoever wrote the project decides what it says. A symbolic link in an allowed directory does not allow what it leads to elsewhere in the project, and the whole project cannot be allowed at once.
 
 ### Changed
