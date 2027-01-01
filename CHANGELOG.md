@@ -23,7 +23,7 @@ To adapt a CI job, run `ratsol verify` once and read the lists after the results
 ratsol verify --allow-skipped lib --allow-skipped spec/old/Vault.spec
 ```
 
-A project with `src = "."` and libraries inside it usually needs `--allow-skipped lib`. `ratsol verify` with a source file does not change.
+A project with `src = "."` and libraries inside it needs `--allow-skipped lib` if a library has a contract with the name of a verified one. `ratsol verify` with a source file does not change.
 
 ### Added
 

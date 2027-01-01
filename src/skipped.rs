@@ -31,7 +31,6 @@ pub struct Skipped {
     /// Where it is, from the project's root, and not through a link to a directory of the project.
     pub path: String,
     /// The path it was found at, if that leads through such a link.
-    #[serde(skip)]
     pub through: Option<String>,
     /// The contract's name, for a contract.
     pub contract: Option<String>,
@@ -39,9 +38,9 @@ pub struct Skipped {
     pub verified: Option<String>,
     /// Whether `--allow-skipped` allows it.
     pub allowed: bool,
-    /// Where it is, as an absolute path.
+    /// The absolute paths that allow it, or a directory above one of them.
     #[serde(skip)]
-    pub at: PathBuf,
+    pub places: Vec<PathBuf>,
 }
 
 impl Skipped {
@@ -61,6 +60,11 @@ fn place(path: &Path) -> PathBuf {
         (Some(dir), Some(name)) => real(dir).join(name),
         _ => real(path),
     }
+}
+
+/// Whether the path `allowed` is one of `places` or a directory above one.
+fn allows(allowed: &Path, places: &[PathBuf]) -> bool {
+    places.iter().any(|place| place.starts_with(allowed))
 }
 
 /// The paths given with `--allow-skipped`.
@@ -113,17 +117,19 @@ impl Allowed {
         let from_root = |p: &Path, root: &Path| p.strip_prefix(root).ok().map(Path::to_path_buf);
         let shown = from_root(&at, &self.real_root).unwrap_or_else(|| path.to_path_buf());
         let named = from_root(&resolved(&full), &self.root).unwrap_or_else(|| path.to_path_buf());
+        let mut places = vec![at];
+        if !places[0].starts_with(&self.real_root) {
+            // outside the project, the path to it is enough: it does not hide a part of the project
+            places.push(self.real_root.join(&named));
+        }
         Skipped {
             kind,
             through: (shown != named && shown != path).then(|| path.display().to_string()),
             path: shown.display().to_string(),
             contract: None,
             verified: None,
-            allowed: self
-                .paths
-                .iter()
-                .any(|(_, allowed)| at.starts_with(allowed)),
-            at,
+            allowed: self.paths.iter().any(|(_, p)| allows(p, &places)),
+            places,
         }
     }
 
@@ -131,7 +137,7 @@ impl Allowed {
     pub fn unused(&self, skipped: &[Skipped]) -> Vec<String> {
         self.paths
             .iter()
-            .filter(|(_, allowed)| !skipped.iter().any(|s| s.at.starts_with(allowed)))
+            .filter(|(_, p)| !skipped.iter().any(|s| allows(p, &s.places)))
             .map(|(given, _)| given.display().to_string())
             .collect()
     }
@@ -157,7 +163,7 @@ mod tests {
 
     /// Whether `given`, from the directory `from` of the project, allows what was passed over at
     /// `path`.
-    fn allows(root: &Path, from: &str, given: &str, path: &str) -> bool {
+    fn is_allowed(root: &Path, from: &str, given: &str, path: &str) -> bool {
         let allowed = Allowed::new(root, &root.join(from), &[given.into()]).unwrap();
         let skipped = allowed.skipped(Kind::Contract, Path::new(path));
         let unused = allowed.unused(std::slice::from_ref(&skipped));
@@ -183,7 +189,7 @@ mod tests {
             "gone/../lib",
             &absolute,
         ] {
-            assert!(allows(&root, "", given, "lib/a/C.sol"), "{given}");
+            assert!(is_allowed(&root, "", given, "lib/a/C.sol"), "{given}");
         }
         for given in [
             "li",
@@ -196,14 +202,14 @@ mod tests {
             "../lib",
             "gone",
         ] {
-            assert!(!allows(&root, "", given, "lib/a/C.sol"), "{given}");
+            assert!(!is_allowed(&root, "", given, "lib/a/C.sol"), "{given}");
         }
-        assert!(!allows(&root, "", "lib", "library/C.sol"));
-        assert!(!allows(&root, "", "lib", "lib.sol"));
+        assert!(!is_allowed(&root, "", "lib", "library/C.sol"));
+        assert!(!is_allowed(&root, "", "lib", "lib.sol"));
         // from the working directory, not from the root
-        assert!(allows(&root, "src", "../lib", "lib/a/C.sol"));
-        assert!(!allows(&root, "src", "lib", "lib/a/C.sol"));
-        assert!(allows(&root, "src", ".", "src/C.sol"));
+        assert!(is_allowed(&root, "src", "../lib", "lib/a/C.sol"));
+        assert!(!is_allowed(&root, "src", "lib", "lib/a/C.sol"));
+        assert!(is_allowed(&root, "src", ".", "src/C.sol"));
     }
 
     #[test]
@@ -230,8 +236,8 @@ mod tests {
     #[test]
     fn allows_what_is_outside_the_project() {
         let (_dir, root) = project(&["out/in/C.sol", "other/C.sol"]);
-        assert!(allows(&root, "", "../out", "../out/in/C.sol"));
-        assert!(!allows(&root, "", "../other", "../out/in/C.sol"));
+        assert!(is_allowed(&root, "", "../out", "../out/in/C.sol"));
+        assert!(!is_allowed(&root, "", "../other", "../out/in/C.sol"));
         let allowed = Allowed::new(&root, &root, &[]).unwrap();
         let skipped = allowed.skipped(Kind::Contract, Path::new("../out/in/C.sol"));
         assert_eq!(skipped.shown(), "../out/in/C.sol");
@@ -250,15 +256,15 @@ mod tests {
         link("../../out", "vendor/out");
         link(".", "loop");
         // a directory that is allowed has a link to one that is not, or is one
-        assert!(!allows(&root, "", "vendor", "vendor/core/C.sol"));
-        assert!(!allows(&root, "", "lib", "core/C.sol"));
-        assert!(!allows(&root, "", "lib", "lib/C.sol"));
-        assert!(allows(&root, "", "core", "vendor/core/C.sol"));
+        assert!(!is_allowed(&root, "", "vendor", "vendor/core/C.sol"));
+        assert!(!is_allowed(&root, "", "lib", "core/C.sol"));
+        assert!(!is_allowed(&root, "", "lib", "lib/C.sol"));
+        assert!(is_allowed(&root, "", "core", "vendor/core/C.sol"));
         // what is not followed is allowed by its own name: a link to a file, or out of the project
-        assert!(allows(&root, "", "vendor", "vendor/C.sol"));
-        assert!(allows(&root, "", "vendor/out", "vendor/out"));
+        assert!(is_allowed(&root, "", "vendor", "vendor/C.sol"));
+        assert!(is_allowed(&root, "", "vendor/out", "vendor/out"));
         // a link to the project is not the project
-        assert!(!allows(&root, "", "loop/core", "core/C.sol"));
+        assert!(!is_allowed(&root, "", "loop/core", "core/C.sol"));
         // the report has the path to allow
         let allowed = Allowed::new(&root, &root, &[]).unwrap();
         let skipped = |path: &str| allowed.skipped(Kind::Contract, Path::new(path)).shown();
@@ -272,12 +278,28 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn what_a_link_leads_out_to_is_allowed_as_it_is_reported() {
+        let (dir, root) = project(&["out/old/C.sol", "p/core/C.sol"]);
+        let link = |to: &str, from: &Path| std::os::unix::fs::symlink(to, from).unwrap();
+        link("../out", &root.join("src"));
+        link("../p/core", &dir.path().join("out/back"));
+        for given in ["src", "src/old", "src/old/C.sol", "../out/old"] {
+            assert!(is_allowed(&root, "", given, "src/old/C.sol"), "{given}");
+        }
+        assert!(!is_allowed(&root, "", "core", "src/old/C.sol"));
+        // unless it leads in again
+        assert!(!is_allowed(&root, "", "src", "src/back/C.sol"));
+        assert!(is_allowed(&root, "", "core", "src/back/C.sol"));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn the_project_may_be_behind_a_link() {
         let (dir, root) = project(&["p/lib/C.sol"]);
         let other = dir.path().join("link");
         std::os::unix::fs::symlink(&root, &other).unwrap();
         let given = other.join("lib").display().to_string();
-        assert!(allows(&root, "", &given, "lib/C.sol"));
-        assert!(allows(&other, "", "lib", "lib/C.sol"));
+        assert!(is_allowed(&root, "", &given, "lib/C.sol"));
+        assert!(is_allowed(&other, "", "lib", "lib/C.sol"));
     }
 }

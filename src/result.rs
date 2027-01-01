@@ -584,7 +584,7 @@ mod tests {
             contract: None,
             verified: None,
             allowed,
-            at: "/p/spec/Vault.spec".into(),
+            places: vec![],
         };
         for (all, ok) in [
             (vec![], true),

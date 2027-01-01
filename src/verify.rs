@@ -50,8 +50,8 @@ pub struct VerifyArgs {
 
     /// A file or directory that the verification of a project may skip, from the working directory.
     /// Give the option once for each path. Without it, the command fails if it skipped a
-    /// specification, or a contract with the name of a verified one. What is allowed is still
-    /// reported. Nothing in the project can allow it instead.
+    /// specification, a contract with the name of a verified one, or a directory that may have one.
+    /// What is allowed is still reported. Nothing in the project can allow it instead.
     #[arg(long, value_name = "PATH", conflicts_with = "source")]
     allow_skipped: Vec<PathBuf>,
 

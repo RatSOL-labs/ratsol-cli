@@ -60,7 +60,7 @@
       "description": "What was found in the project and passed over, although it may matter for the results: specifications that no contract was verified against, contracts with the name of a verified one, and where there may be more of them. ok is false if one of them is not allowed.",
       "items": {
         "type": "object",
-        "required": ["kind", "path", "contract", "verified", "allowed"],
+        "required": ["kind", "path", "through", "contract", "verified", "allowed"],
         "additionalProperties": false,
         "properties": {
           "kind": {
@@ -70,6 +70,10 @@
           "path": {
             "type": "string",
             "description": "The file or directory, from the project's root, and not through a link to a directory of the project."
+          },
+          "through": {
+            "type": ["string", "null"],
+            "description": "The path it was found at, if that leads through a link to a directory of the project; else null."
           },
           "contract": {
             "type": ["string", "null"],

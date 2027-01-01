@@ -173,7 +173,7 @@ fn a_specification_that_is_not_verified_is_named() {
 
 /// The entry of the JSON for what was skipped at `path` and is not a contract.
 fn skipped_json(kind: &str, path: &str, allowed: bool) -> Value {
-    json!({ "kind": kind, "path": path, "contract": null, "verified": null, "allowed": allowed })
+    json!({ "kind": kind, "path": path, "through": null, "contract": null, "verified": null, "allowed": allowed })
 }
 
 #[test]
@@ -218,6 +218,7 @@ fn what_is_allowed_is_still_named() {
         let contract = json!({
             "kind": "contract",
             "path": "src/core/Best.t.sol",
+            "through": null,
             "contract": "Best",
             "verified": "src/Best.sol",
             "allowed": paths.contains(&core),
