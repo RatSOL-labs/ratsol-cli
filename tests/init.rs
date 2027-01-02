@@ -250,6 +250,22 @@ fn follows_the_directories_of_the_project() {
 }
 
 #[test]
+fn takes_the_source_directory_from_ratsol_toml() {
+    let config = ("ratsol.toml", "[project]\nsrc = \"src/core\"\n");
+    // Foundry builds all of `src` if that is there, and must go on doing so
+    for (files_there, src) in [
+        (vec![config], "src/core"),
+        (vec![config, ("src/A.sol", "contract A {}")], "src"),
+    ] {
+        let dir = dir(&files_there);
+        init(dir.path(), &[]);
+        let text = &files(dir.path())["foundry.toml"];
+        assert!(text.contains(&format!("\nsrc = \"{src}\"\n")), "{text}");
+        assert!(dir.path().join("src/core").is_dir());
+    }
+}
+
+#[test]
 fn keeps_the_libraries_that_foundry_finds() {
     for (libs, line) in [
         (vec![("node_modules/a/A.sol", "")], "[\"node_modules\"]"),

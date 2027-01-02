@@ -226,6 +226,12 @@ pub fn run(args: &InitArgs) -> Result<(), String> {
     } else {
         &foundry_src
     };
+    // a new foundry.toml must not take contracts from what Foundry builds without one
+    let new_src = if root.join(&foundry_src).exists() {
+        &foundry_src
+    } else {
+        src
+    };
     let source = src.join(EXAMPLE).with_extension("sol");
     let spec = project.spec_of(EXAMPLE, Some(&plain(&source)));
     let mut written = vec![foundry::FILE.into(), config.into(), project.spec.clone()];
@@ -251,7 +257,7 @@ pub fn run(args: &InitArgs) -> Result<(), String> {
         check_example(&project, &source, &spec)?;
     }
 
-    target.set_up_foundry(foundry_toml.as_deref(), &foundry_src)?;
+    target.set_up_foundry(foundry_toml.as_deref(), new_src)?;
     if foundry_toml.is_none() && !args.example && !root.join(src).exists() {
         std::fs::create_dir_all(root.join(src))
             .map_err(|e| format!("cannot create {}: {e}", src.display()))?;
