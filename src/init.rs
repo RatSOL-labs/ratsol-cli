@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::files::{inside, write_new};
-use crate::foundry::{self, Profile};
+use crate::foundry::{self, Profile, chosen_profile};
 use crate::project::{self, Project, default_src, read_optional, resolved};
 use crate::solc;
 use crate::sources::{Declared, plain};
@@ -123,7 +123,7 @@ impl Target {
             std::fs::write(&path, &new).map_err(|e| format!("cannot write {name}: {e}"))?;
             println!("updated  {name}    added {}", added.join(", "));
         }
-        for warning in Profile::read(&new, None)?.warnings() {
+        for warning in Profile::read(&new, chosen_profile().as_deref())?.warnings() {
             eprintln!("warning: {warning}");
         }
         Ok(())
@@ -143,7 +143,7 @@ impl Target {
 
     /// Prints what there is to do next in the project.
     fn print_next(&self) -> Result<(), String> {
-        let project = Project::read(&self.root, None, None)?;
+        let project = Project::read(&self.root, chosen_profile().as_deref(), None)?;
         let declared = project.declared()?;
         let targets = project.targets(&declared)?;
         let unspecified = project.unspecified(&declared, &targets);
@@ -204,7 +204,7 @@ pub fn run(args: &InitArgs) -> Result<(), String> {
     let root = &target.root;
 
     // everything that can be wrong with the project is found before the first file is written
-    let project = Project::read(root, None, None)?;
+    let project = Project::read(root, chosen_profile().as_deref(), None)?;
     let foundry_toml = read_optional(&root.join(foundry::FILE))?;
     let foundry_src = match &foundry_toml {
         Some(text) => Profile::read(text, None)?.src()?,

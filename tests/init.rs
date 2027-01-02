@@ -193,6 +193,21 @@ fn warns_of_a_setting_and_leaves_it() {
 }
 
 #[test]
+fn warns_of_a_setting_in_the_chosen_profile() {
+    let text = "[profile.default]\n[profile.ci]\nvia_ir = false\n";
+    for (profile, warns) in [("ci", true), ("", false)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_ratsol"))
+            .arg("init")
+            .current_dir(dir(&[("foundry.toml", text)]).path())
+            .env("FOUNDRY_PROFILE", profile)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(err.contains("sets via_ir = false"), warns, "{err}");
+    }
+}
+
+#[test]
 fn follows_the_directories_of_the_project() {
     let dir = dir(&[
         ("foundry.toml", "[profile.default]\nsrc = \"contracts\"\n"),

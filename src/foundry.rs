@@ -24,6 +24,13 @@ const NOT_FOLLOWED: [&str; 5] = [
     "compilation_restrictions",
 ];
 
+/// The name of the profile to use, if the environment gives one.
+pub fn chosen_profile() -> Option<String> {
+    std::env::var("FOUNDRY_PROFILE")
+        .ok()
+        .filter(|name| !name.is_empty())
+}
+
 /// Why ratsol cannot follow a setting.
 struct Refused {
     /// The error that `ratsol verify` gives.
