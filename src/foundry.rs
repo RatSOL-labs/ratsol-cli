@@ -10,7 +10,8 @@ use std::process::Command;
 use toml::{Table, Value};
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use crate::solc::{self, Settings};
+use crate::releases::{self, Release};
+use crate::solc::Settings;
 
 /// The file's name.
 pub const FILE: &str = "foundry.toml";
@@ -67,6 +68,31 @@ impl From<String> for Refused {
             warning: format!("{error}; ratsol verify gives ERROR until it is changed"),
             error,
         }
+    }
+}
+
+/// The refusal of an EVM version, or of none, that is not the one of `release`.
+fn wrong_evm_version(version: Option<&str>, release: &Release) -> Refused {
+    Refused::pinned(
+        &version.map_or("does not set evm_version".to_string(), |v| {
+            format!("sets evm_version = \"{v}\"")
+        }),
+        &format!(
+            "evm_version = \"{}\" with solc {}",
+            release.evm_version, release.version
+        ),
+        "",
+    )
+}
+
+/// Checks that a project with `settings` can be compiled with `release`: that its EVM version, if it
+/// sets one, is the one of `release`.
+pub fn check_release(settings: &Settings, release: &Release) -> Result<(), String> {
+    match settings.evm_version.as_deref() {
+        Some(version) if version != release.evm_version => {
+            Err(wrong_evm_version(Some(version), release).error)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -128,22 +154,28 @@ impl Profile {
         ))
     }
 
-    /// Checks that the solc version is the one ratsol uses, if it is set.
-    fn check_solc(&self) -> Result<(), Refused> {
+    /// The solc release that is set, if one is. It must be one that ratsol supports.
+    fn solc(&self) -> Result<Option<&'static Release>, Refused> {
         // Foundry takes `solc` over `solc_version`
         for key in ["solc", "solc_version"] {
             if let Some(version) = self.get(key, "a string", Value::as_str)? {
-                if version.strip_prefix('=').unwrap_or(version) != solc::VERSION {
-                    return Err(Refused::pinned(
+                let exact = version.strip_prefix('=').unwrap_or(version);
+                return match releases::find(exact) {
+                    Some(release) => Ok(Some(release)),
+                    None => Err(Refused::pinned(
                         &format!("sets {key} = \"{version}\""),
-                        &format!("\"{}\"", solc::VERSION),
+                        &format!("one version from {}", releases::range()),
                         "",
-                    ));
-                }
-                break;
+                    )),
+                };
             }
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// The solc release that is set, if one is, or why ratsol does not support it.
+    pub fn release(&self) -> Result<Option<&'static Release>, String> {
+        self.solc().map_err(|refused| refused.error)
     }
 
     fn check_via_ir(&self) -> Result<(), Refused> {
@@ -159,24 +191,31 @@ impl Profile {
         ))
     }
 
-    fn check_evm_version(&self) -> Result<(), Refused> {
-        let found = match self.get("evm_version", "a string", Value::as_str)? {
-            Some(version) if version.eq_ignore_ascii_case(solc::EVM_VERSION) => return Ok(()),
-            Some(version) => format!("sets evm_version = \"{version}\""),
-            None => "does not set evm_version".into(),
-        };
-        Err(Refused::pinned(
-            &found,
-            &format!("evm_version = \"{}\"", solc::EVM_VERSION),
-            ", the version its semantics models",
-        ))
+    /// The EVM version that is set, in lowercase.
+    fn evm_version(&self) -> Result<Option<String>, String> {
+        let version = self.get("evm_version", "a string", Value::as_str)?;
+        Ok(version.map(str::to_lowercase))
     }
 
-    /// Checks the settings ratsol pins, which `forge build` must use too.
-    fn check_pinned(&self) -> Result<(), Refused> {
-        self.check_solc()?;
+    /// Checks that the EVM version is set to the one of `release`.
+    fn check_evm_version(&self, release: &Release) -> Result<(), Refused> {
+        match self.evm_version()? {
+            Some(version) if version == release.evm_version => Ok(()),
+            version => Err(wrong_evm_version(version.as_deref(), release)),
+        }
+    }
+
+    /// Checks the settings ratsol needs, which `forge build` must use too, and returns the solc release
+    /// that is set. If none is, a binary given to ratsol decides, so the EVM version may be the one of
+    /// any release here, and `check_release` compares them.
+    fn check_needed(&self) -> Result<Option<&'static Release>, Refused> {
+        let solc = self.solc()?;
         self.check_via_ir()?;
-        self.check_evm_version()
+        let is_known = |v: &String| releases::all().iter().any(|r| r.evm_version == *v);
+        if solc.is_some() || !self.evm_version()?.as_ref().is_some_and(is_known) {
+            self.check_evm_version(solc.unwrap_or_else(releases::latest))?;
+        }
+        Ok(solc)
     }
 
     /// A warning for each setting that makes every result of `ratsol verify` an ERROR.
@@ -185,9 +224,12 @@ impl Profile {
         let inherits = self.0.contains_key("extends");
         [
             self.check_followed().map_err(Refused::from),
-            self.check_solc(),
+            self.solc().map(|_| ()),
             self.check_via_ir(),
-            self.check_evm_version(),
+            // what it must be is not known for a release that ratsol does not support
+            self.solc().map_or(Ok(()), |solc| {
+                self.check_evm_version(solc.unwrap_or_else(releases::latest))
+            }),
             self.optimizer().map(|_| ()).map_err(Refused::from),
         ]
         .into_iter()
@@ -232,7 +274,7 @@ impl Profile {
     /// The settings to compile the project in `root` with, or the one ratsol cannot follow.
     pub fn settings(&self, root: &Path, remappings: Vec<String>) -> Result<Settings, String> {
         self.check_followed()?;
-        self.check_pinned().map_err(|refused| refused.error)?;
+        let solc = self.check_needed().map_err(|refused| refused.error)?;
         let (optimizer, optimizer_runs) = self.optimizer()?;
         let mut allowed = Vec::new();
         for lib in self.libs(root)? {
@@ -242,6 +284,8 @@ impl Profile {
             allowed.push(std::fs::canonicalize(&lib).unwrap_or(lib));
         }
         Ok(Settings {
+            solc,
+            evm_version: self.evm_version()?,
             optimizer,
             optimizer_runs,
             remappings,
@@ -283,13 +327,18 @@ pub fn completed(text: &str) -> Result<(String, Vec<String>), String> {
     }
     let mut missing: Vec<(&str, toml_edit::Value)> = Vec::new();
     if !is_set("solc") && !is_set("solc_version") {
-        missing.push(("solc_version", solc::VERSION.into()));
+        missing.push(("solc_version", releases::latest().version.as_str().into()));
     }
     if !is_set("via_ir") {
         missing.push(("via_ir", true.into()));
     }
     if !is_set("evm_version") {
-        missing.push(("evm_version", solc::EVM_VERSION.into()));
+        let release = profile
+            .release()
+            .ok()
+            .flatten()
+            .unwrap_or_else(releases::latest);
+        missing.push(("evm_version", release.evm_version.as_str().into()));
     }
     // one of the two alone already says what the optimizer does
     if !is_set("optimizer") && !is_set("optimizer_runs") {
@@ -413,10 +462,26 @@ mod tests {
                 "sets evm_version = \"osaka\"",
             ),
             (
-                "solc_version = \"0.8.26\"",
-                "sets solc_version = \"0.8.26\"",
+                "solc_version = \"0.8.19\"",
+                "sets solc_version = \"0.8.19\"; ratsol verify needs one version from 0.8.20 to 0.8.39",
             ),
+            ("solc = \"0.9.0\"", "sets solc = \"0.9.0\""),
+            ("solc = \"^0.8.20\"", "sets solc = \"^0.8.20\""),
             ("solc = \"/bin/solc\"", "sets solc = \"/bin/solc\""),
+            (
+                "via_ir = true\nsolc = \"0.8.20\"\nevm_version = \"cancun\"",
+                "sets evm_version = \"cancun\"; ratsol verify needs evm_version = \"shanghai\" with \
+                 solc 0.8.20",
+            ),
+            (
+                "via_ir = true\nsolc = \"0.8.24\"\nevm_version = \"shanghai\"",
+                "sets evm_version = \"shanghai\"; ratsol verify needs evm_version = \"cancun\" with \
+                 solc 0.8.24",
+            ),
+            (
+                "via_ir = true\nsolc = \"0.8.23\"",
+                "does not set evm_version; ratsol verify needs evm_version = \"shanghai\"",
+            ),
             (
                 "optimizer_details = { yul = false }",
                 "sets optimizer_details",
@@ -443,14 +508,20 @@ mod tests {
         assert_eq!(
             warnings("via_ir = false\nevm_version = \"osaka\"\nsolc = \"0.8.26\"\noptimizer = 1"),
             [
-                "foundry.toml sets solc = \"0.8.26\"; ratsol verify needs \"0.8.39\" and gives \
-                 ERROR until it is changed",
                 "foundry.toml sets via_ir = false; ratsol verify needs via_ir = true and gives \
                  ERROR until it is changed",
                 "foundry.toml sets evm_version = \"osaka\"; ratsol verify needs evm_version = \
-                 \"cancun\" and gives ERROR until it is changed",
+                 \"cancun\" with solc 0.8.26 and gives ERROR until it is changed",
                 "foundry.toml: optimizer is not a boolean; ratsol verify gives ERROR until it is \
                  changed",
+            ]
+        );
+        // the EVM version goes with the release, which is not known here
+        assert_eq!(
+            warnings("via_ir = true\nevm_version = \"osaka\"\nsolc = \"0.8.19\""),
+            [
+                "foundry.toml sets solc = \"0.8.19\"; ratsol verify needs one version from 0.8.20 \
+                 to 0.8.39 and gives ERROR until it is changed"
             ]
         );
         assert_eq!(
@@ -474,6 +545,39 @@ mod tests {
         ] {
             assert!(settings(&format!("{PINNED}{line}")).is_ok(), "{line}");
         }
+    }
+
+    #[test]
+    fn follows_the_release_the_project_sets() {
+        for release in releases::all() {
+            let (version, evm) = (&release.version, &release.evm_version);
+            let text = format!(
+                "[profile.default]\nvia_ir = true\nsolc_version = \"{version}\"\n\
+                 evm_version = \"{evm}\"\n"
+            );
+            let settings = settings(&text).unwrap();
+            assert_eq!(settings.solc, Some(release));
+            assert_eq!(check_release(&settings, release), Ok(()));
+        }
+    }
+
+    #[test]
+    fn compares_the_evm_version_with_the_release_that_is_used() {
+        let old = releases::find("0.8.20").unwrap();
+        for (evm, fits, other) in [
+            ("cancun", releases::latest(), old),
+            ("Shanghai", old, releases::latest()),
+        ] {
+            let text = format!("[profile.default]\nvia_ir = true\nevm_version = \"{evm}\"\n");
+            let settings = settings(&text).unwrap();
+            assert_eq!(settings.solc, None);
+            assert_eq!(check_release(&settings, fits), Ok(()));
+            let err = check_release(&settings, other).unwrap_err();
+            let needs = format!("evm_version = \"{}\" with solc", other.evm_version);
+            assert!(err.contains(&needs), "{err}");
+        }
+        // without a project, the release decides
+        assert_eq!(check_release(&Settings::default(), old), Ok(()));
     }
 
     #[test]
@@ -555,6 +659,10 @@ mod tests {
                 vec!["evm_version"],
             ),
             (
+                "solc = \"0.8.20\"\nvia-ir = true\noptimizer = false",
+                vec!["evm_version"],
+            ),
+            (
                 "evm_version = \"osaka\"\noptimizer-runs = 7",
                 vec!["solc_version", "via_ir"],
             ),
@@ -564,6 +672,16 @@ mod tests {
             assert!(text.starts_with(&before), "{text}");
             let keys: Vec<_> = added.iter().filter_map(|a| a.split(' ').next()).collect();
             assert_eq!(keys, adds);
+        }
+    }
+
+    #[test]
+    fn adds_the_evm_version_of_the_release_that_is_set() {
+        for release in releases::all() {
+            let before = format!("[profile.default]\nsolc = \"{}\"\n", release.version);
+            let (text, _) = completed(&before).unwrap();
+            let warnings = Profile::read(&text, None).unwrap().warnings();
+            assert_eq!(warnings, [""; 0], "{text}");
         }
     }
 

@@ -1,0 +1,102 @@
+[
+  {"version": "0.8.20", "longVersion": "0.8.20+commit.a1b79de6", "evmVersion": "shanghai",
+    "sha256": {
+      "macosx-amd64": "fc329945e0068e4e955d0a7b583776dc8d25e72ab657a044618a7ce7dd0519aa",
+      "linux-amd64": "0479d44fdf9c501c25337fdc540419f1593b884a87b47f023da4f1c700fda782"
+    }},
+  {"version": "0.8.21", "longVersion": "0.8.21+commit.d9974bed", "evmVersion": "shanghai",
+    "sha256": {
+      "macosx-amd64": "19d065749fb08cbff4f7b45284ac55853063865f6ae8621e4defa5d938b9a502",
+      "linux-amd64": "f2857a898be15c69e8de5598dcd3f3e169e94964a0ce9a0bbb1b111f145a81df"
+    }},
+  {"version": "0.8.22", "longVersion": "0.8.22+commit.4fc1097e", "evmVersion": "shanghai",
+    "sha256": {
+      "macosx-amd64": "c8d3b7803c0eb2c3bdd34b2c3b9706e9d8c81b8829250e49245dacb984a62e05",
+      "linux-amd64": "8be0aeb74fc1b8213292a09a84cb524a403602526df87ecad5f5cd2a7ea7d089"
+    }},
+  {"version": "0.8.23", "longVersion": "0.8.23+commit.f704f362", "evmVersion": "shanghai",
+    "sha256": {
+      "macosx-amd64": "e09a42980e44644be33a8455c87d095a4f0028e41a7dde1137f5d9a7605a2d62",
+      "linux-amd64": "28726a452290c70e1984f15c53ad3088e7d98783ee3070b11b3664da77415732"
+    }},
+  {"version": "0.8.24", "longVersion": "0.8.24+commit.e11b9ed9", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "cc2d44c706905ccc382f484625dff61d741e0c24232d226f139a6835fc644f3f",
+      "linux-amd64": "fb03a29a517452b9f12bcf459ef37d0a543765bb3bbc911e70a87d6a37c30d5f"
+    }},
+  {"version": "0.8.25", "longVersion": "0.8.25+commit.b61c2a91", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "cc3f94a70ac681b0304084acc1980aabe2a1bb3240d44ce76a8df0e1e77a2110",
+      "linux-amd64": "c42aada7a52057ddbed93ec011235e256c564c440b68dbaac5ae482babbb3d6d"
+    }},
+  {"version": "0.8.26", "longVersion": "0.8.26+commit.8a97fa7a", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "0ff016aef2396b12d1fc65429d8ea6cf53c2ee4b041bb8925644615ee1c30ab9",
+      "linux-amd64": "d5f23436f443edb85d8e76906d12f0a86ce0490e7663a9e608efeb7a93f149ef"
+    }},
+  {"version": "0.8.27", "longVersion": "0.8.27+commit.40a35a09", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "8c406fa5cab9bd0a175da02c652072f814c3d06205a2fd6d92bc152599a6aabb",
+      "linux-amd64": "b9977d500c17cba6f0032ca939ef98c4decf6363f19f386d05fb02f708115264"
+    }},
+  {"version": "0.8.28", "longVersion": "0.8.28+commit.7893614a", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "81515b0e53deaa266d549545ccaac0a5a96e6d4e8201c77f673b2c710976d9ea",
+      "linux-amd64": "9a0fb7e0db2c0641dbae1c5cc645dc686820c83af516226abb1c0a2f76636f25"
+    }},
+  {"version": "0.8.29", "longVersion": "0.8.29+commit.ab55807c", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "66fabdd17c8c0091311997ec7d17b4d92e1b7b2c2d213dc14e4ff28c3de864d1",
+      "linux-amd64": "18d418a40dc04d17656b1b5c8a7b35cfbab8942b51f38d005d5b59e8aa6637e0"
+    }},
+  {"version": "0.8.30", "longVersion": "0.8.30+commit.73712a01", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "738dcdc6afddeb505ee4e4ef24f1c1fdba2b8c924e614cbbf5801a5b062dd683",
+      "linux-amd64": "f3e987dc6ecebd4bd350c48edcbc320b46cf9e3109bd3fc3d88f1acaf4c428f7"
+    }},
+  {"version": "0.8.31", "longVersion": "0.8.31+commit.fd3a2265", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "f5a243d6b2dd8fba307e36c5fefa2d8eb3ae74ba81036d1c17c971b5d346ade9",
+      "linux-amd64": "aac9cd0116e9ae0cd3d8f64a8641381845dc9f12e2a52653de36fb619323e557"
+    }},
+  {"version": "0.8.32", "longVersion": "0.8.32+commit.ebbd65e5", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "5f86785eb6c508740f8b57a21cacfe70f95fc6950e30cab568aa0d4aef984e31",
+      "linux-amd64": "aafc7e409a10b669010cd93207474a4364fbccbe635106ac09c12cd0cb475a1b"
+    }},
+  {"version": "0.8.33", "longVersion": "0.8.33+commit.64118f21", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "8324280591ce398d7e2722846bc10ecf1779b13a328ef97b687c92cd9c70801a",
+      "linux-amd64": "1274e5c4621ae478090c5a1f48466fd3c5f658ed9e14b15a0b213dc806215468"
+    }},
+  {"version": "0.8.34", "longVersion": "0.8.34+commit.80d5c536", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "0a2829292697dda542e4e365bb63fbd6d3ed51537140222a880ab760cffa7746",
+      "linux-amd64": "d40adc6f9fdbb22a97d32a02fa05688bf2ee7886affc48c9851b0afd4a726b39"
+    }},
+  {"version": "0.8.35", "longVersion": "0.8.35+commit.47b9dedd", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "6e432580d973cae74c869ef4f737529e73fec5b200dce3c08d5e76c4a6b19159",
+      "linux-amd64": "fa8ac9a32d301ad023a36ee5a29f8e291fe3200c60244e43c142539e82a617f4"
+    }},
+  {"version": "0.8.36", "longVersion": "0.8.36+commit.8a079791", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "d4abcf0b3e24b7948ddfd64c374d26c3214648717777790ecb936979054a129d",
+      "linux-amd64": "c8d35afdddc3cd2743ee88b8f25e0fecd16e2bdd5f2120f37e52cd9cc45ae0e6"
+    }},
+  {"version": "0.8.37", "longVersion": "0.8.37+commit.f401782d", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "a27396e7732aa52e80ff89ad7bd8a2e46fec2a6dcc4ef20cd16e5e0c502d6821",
+      "linux-amd64": "5de843c2c93563cc66425c99a4fb13fdbf32b4c4ae07469480faaf126e14404a"
+    }},
+  {"version": "0.8.38", "longVersion": "0.8.38+commit.1835d247", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "b18ac1d1f48394c71ca9aefbf0fb94fef24c87b358f48578de5941e234e0a2a9",
+      "linux-amd64": "65c3180a336eabb6bdc4bbd49cc405aeb233976964ae6c11fba2a6c8be8f3243"
+    }},
+  {"version": "0.8.39", "longVersion": "0.8.39+commit.ce47f2c8", "evmVersion": "cancun",
+    "sha256": {
+      "macosx-amd64": "6134d77c433e3b714b64b4101a6147cacff93d50137c0b66ab80825fb274ef51",
+      "linux-amd64": "b8b0642d46838575d3177628b685564b52f51f2aee546cb4dce781951d23c666"
+    }}
+]

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::files::{inside, write_new};
 use crate::foundry::{self, Profile, chosen_profile};
 use crate::project::{self, Project, default_src, find_root, read_optional, resolved};
-use crate::solc;
+use crate::releases::{self, Release};
 use crate::sources::{Declared, plain};
 use crate::spec_new::destination;
 use crate::verify::working_dir;
@@ -113,10 +113,10 @@ impl Target {
                 &path,
                 &new_foundry(src, &foundry::default_libs(&self.root))?,
             )?;
+            let solc = releases::latest();
             println!(
                 "created  {name}    solc {}, via IR, EVM {}, optimizer on (200 runs)",
-                solc::VERSION,
-                solc::EVM_VERSION
+                solc.version, solc.evm_version
             );
             return Ok(());
         };
@@ -170,6 +170,15 @@ impl Target {
         }
         Ok(())
     }
+}
+
+/// The source of the example, for a project that compiles with `release`.
+fn example_source(release: &Release) -> String {
+    let pragma = |version: &str| format!("pragma solidity {version};");
+    EXAMPLE_SOURCE.replace(
+        &pragma(&releases::latest().version),
+        &pragma(&release.version),
+    )
 }
 
 /// Fails if `ratsol verify` could not prove the example in `project`, with its contract in `source` and
@@ -259,9 +268,15 @@ pub fn run(args: &InitArgs) -> Result<(), String> {
             return Err(format!("{} is not a directory", target.name(dir)));
         }
     }
+    let release = match &foundry_toml {
+        Some(text) => Profile::read(text, chosen_profile().as_deref())?.release(),
+        None => Ok(None),
+    };
+    // a release that is not supported gives a warning, and the example does not change that
+    let example = example_source(release.ok().flatten().unwrap_or_else(releases::latest));
     // the example's specification is not for another contract of the same name
-    let has_example = args.example
-        && read_optional(&root.join(&source))?.is_none_or(|text| text == EXAMPLE_SOURCE);
+    let has_example =
+        args.example && read_optional(&root.join(&source))?.is_none_or(|text| text == example);
     if has_example {
         check_example(&project, &source, &spec)?;
     }
@@ -283,7 +298,7 @@ pub fn run(args: &InitArgs) -> Result<(), String> {
         target.set_up_dir(&project.spec)?;
     }
     if args.example {
-        target.write(&source, EXAMPLE_SOURCE)?;
+        target.write(&source, &example)?;
     }
     if has_example {
         target.write(&spec, EXAMPLE_SPEC)?;
@@ -308,7 +323,11 @@ mod tests {
     }
 
     #[test]
-    fn the_example_is_for_the_pinned_solc() {
-        assert!(EXAMPLE_SOURCE.contains(&format!("pragma solidity {};", solc::VERSION)));
+    fn the_example_is_for_the_solc_it_sets() {
+        assert_eq!(example_source(releases::latest()), EXAMPLE_SOURCE);
+        for release in releases::all() {
+            let pragma = format!("pragma solidity {};", release.version);
+            assert!(example_source(release).contains(&pragma), "{pragma}");
+        }
     }
 }
