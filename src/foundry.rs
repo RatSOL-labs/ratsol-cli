@@ -31,6 +31,17 @@ pub fn chosen_profile() -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
+/// The directories that Foundry takes the libraries of the project in `root` from if the file does not
+/// say: those of `lib` and `node_modules` that are there, or `lib` if neither is.
+pub fn default_libs(root: &Path) -> Vec<PathBuf> {
+    let mut libs: Vec<PathBuf> = vec!["lib".into(), "node_modules".into()];
+    libs.retain(|lib| root.join(lib).exists());
+    if libs.is_empty() {
+        libs.push("lib".into());
+    }
+    libs
+}
+
 /// Why ratsol cannot follow a setting.
 struct Refused {
     /// The error that `ratsol verify` gives.
@@ -108,11 +119,11 @@ impl Profile {
             .map(PathBuf::from))
     }
 
-    /// The directories of the libraries, from the project's root.
-    pub fn libs(&self) -> Result<Vec<PathBuf>, String> {
+    /// The directories of the libraries of the project in `root`, from there.
+    pub fn libs(&self, root: &Path) -> Result<Vec<PathBuf>, String> {
         let libs = self.strings("libs")?;
         Ok(libs.map_or_else(
-            || vec!["lib".into()],
+            || default_libs(root),
             |libs| libs.into_iter().map(PathBuf::from).collect(),
         ))
     }
@@ -224,7 +235,7 @@ impl Profile {
         self.check_pinned().map_err(|refused| refused.error)?;
         let (optimizer, optimizer_runs) = self.optimizer()?;
         let mut allowed = Vec::new();
-        for lib in self.libs()? {
+        for lib in self.libs(root)? {
             let lib = root.join(lib);
             allowed.extend(links_in(&lib));
             // solc compares paths with their links resolved

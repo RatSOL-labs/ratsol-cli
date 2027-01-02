@@ -159,13 +159,14 @@ impl Project {
         let mut project = Project::none(root);
         let mut foundry_src = default_src(root);
         project.src = foundry_src.clone();
+        project.libs = foundry::default_libs(root);
         if let Some(text) = read_optional(&root.join(foundry::FILE))? {
             let profile = Profile::read(&text, profile)?;
             if let Some(src) = profile.src()? {
                 project.src = src.clone();
                 foundry_src = src;
             }
-            project.libs = profile.libs()?;
+            project.libs = profile.libs(root)?;
             let remappings = match forge {
                 Some(forge) => foundry::forge_remappings(forge, root),
                 None => read_optional(&root.join("remappings.txt"))
@@ -519,6 +520,21 @@ mod tests {
             let both = [(file, ""), contracts, ("src/C.sol", "")];
             assert_eq!(src(&both), Path::new("src"));
         }
+    }
+
+    #[test]
+    fn finds_the_libraries_as_foundry_does() {
+        let libs = |files: &[(&str, &str)]| read(&dir(files)).unwrap().libs;
+        let (lib, node) = (("lib/a/A.sol", ""), ("node_modules/a/A.sol", ""));
+        for file in [("foundry.toml", ""), ("ratsol.toml", "")] {
+            assert_eq!(libs(&[file]), [Path::new("lib")]);
+            assert_eq!(libs(&[file, lib]), [Path::new("lib")]);
+            assert_eq!(libs(&[file, node]), [Path::new("node_modules")]);
+            let both = ["lib", "node_modules"].map(Path::new);
+            assert_eq!(libs(&[file, lib, node]), both);
+        }
+        let set = ("foundry.toml", "[profile.default]\nlibs = [\"a\"]");
+        assert_eq!(libs(&[set, node]), [Path::new("a")]);
     }
 
     #[test]

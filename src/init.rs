@@ -38,10 +38,11 @@ fn quoted(text: &str) -> String {
     }
 }
 
-/// A new `foundry.toml`, for contracts in `src`.
-fn new_foundry(src: &Path) -> Result<String, String> {
+/// A new `foundry.toml`, for contracts in `src` and libraries in `libs`.
+fn new_foundry(src: &Path, libs: &[PathBuf]) -> Result<String, String> {
     let src = toml_edit::Value::from(src.display().to_string());
-    let text = format!("[profile.default]\nsrc = {src}\nout = \"out\"\nlibs = [\"lib\"]\n");
+    let libs: toml_edit::Array = libs.iter().map(|l| l.display().to_string()).collect();
+    let text = format!("[profile.default]\nsrc = {src}\nout = \"out\"\nlibs = {libs}\n");
     Ok(foundry::completed(&text)?.0)
 }
 
@@ -108,7 +109,10 @@ impl Target {
         let file = Path::new(foundry::FILE);
         let (path, name) = (self.root.join(file), self.name(file));
         let Some(old) = old else {
-            write_new(&path, &new_foundry(src)?)?;
+            write_new(
+                &path,
+                &new_foundry(src, &foundry::default_libs(&self.root))?,
+            )?;
             println!(
                 "created  {name}    solc {}, via IR, EVM {}, optimizer on (200 runs)",
                 solc::VERSION,

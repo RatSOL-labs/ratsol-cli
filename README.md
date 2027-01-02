@@ -152,7 +152,7 @@ The contracts are compiled with the settings of `foundry.toml`, from `[profile.d
 | Key | Use |
 |---|---|
 | `src` | Where the contracts are. Without it, `contracts` if that is there and `src` is not, and `src` otherwise |
-| `libs` | Directories `solc` may read imports from |
+| `libs` | Directories `solc` may read imports from. Without it, `lib` and `node_modules`, whichever are there |
 | `remappings`, and `remappings.txt` | Passed to `solc`. If `forge` is on `PATH`, `ratsol` asks it (`forge remappings`), which adds the remappings Foundry infers from the libraries |
 | `optimizer`, `optimizer_runs` | Passed to `solc`. As in Foundry, the optimizer is off if neither is set |
 | `solc_version` or `solc` | Must be `0.8.39`, if set |

@@ -250,6 +250,22 @@ fn follows_the_directories_of_the_project() {
 }
 
 #[test]
+fn keeps_the_libraries_that_foundry_finds() {
+    for (libs, line) in [
+        (vec![("node_modules/a/A.sol", "")], "[\"node_modules\"]"),
+        (
+            vec![("node_modules/a/A.sol", ""), ("lib/b/B.sol", "")],
+            "[\"lib\", \"node_modules\"]",
+        ),
+    ] {
+        let dir = dir(&libs);
+        init(dir.path(), &[]);
+        let text = &files(dir.path())["foundry.toml"];
+        assert!(text.contains(&format!("\nlibs = {line}\n")), "{text}");
+    }
+}
+
+#[test]
 fn does_not_specify_another_contract_with_the_example() {
     let source = "contract Owner { uint256 x; }";
     let dir = dir(&[("src/Owner.sol", source)]);
