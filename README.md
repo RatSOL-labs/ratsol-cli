@@ -187,6 +187,34 @@ ratsol verify --json | jq -r '.skipped[] | select(.allowed | not) | .path'
 
 An environment variable that is empty counts as unset.
 
+### Starting a project
+
+> `ratsol init` is on `main`. It is not in a release yet.
+
+```bash
+ratsol init                      # the working directory
+ratsol init hello --example      # a new directory, with an example in it
+```
+
+`ratsol init` sets a directory up as a project, and prints for each file whether it was `created` or `updated`, or `exists` and was left as it is:
+
+```text
+updated  foundry.toml    added solc_version = "0.8.39", via_ir = true, evm_version = "cancun", optimizer = true, optimizer_runs = 200
+created  ratsol.toml
+created  spec/.gitkeep
+
+Contracts in src/ without a specification:
+  Counter    ratsol spec new Counter
+```
+
+- **`foundry.toml`** is written if there is none, and `src/` with it. If there is one, only the settings in the output above that are missing from `[profile.default]` are added. `solc` counts as `solc_version`, and the optimizer is left alone if `optimizer` or `optimizer_runs` is set. Comments and the order stay as they are. These settings also change what `forge build` produces: that is the code `ratsol verify` is about.
+- **A setting that is there is never changed.** One that `ratsol verify` rejects, such as `via_ir = false`, gives a warning, and the exit code is still 0.
+- **`ratsol.toml`** is written with the directories of the contracts and the specifications, if there is none.
+- **`spec/`** is created, with a `.gitkeep` so that Git keeps it while it is empty.
+- **`--example`** also writes the contract `Owner` and its specification, which `ratsol verify` proves. If there is another `Owner.sol`, it is left alone and gets no specification.
+
+It writes only inside the directory, does not run `git init` and installs no libraries.
+
 ### Starting a specification
 
 ```bash
@@ -255,6 +283,8 @@ This layer passes raw inputs to the Lean core and never transforms anything that
 | `src/sources.rs` | Finding the contracts the sources declare |
 | `src/specs.rs` | Finding the specifications of a project |
 | `src/skipped.rs` | What was skipped, and what `--allow-skipped` allows |
+| `src/init.rs`, `src/example/` | Setting a directory up for `ratsol init`, and the example it writes, a copy of the one in ratsol-examples |
+| `src/files.rs` | Writing files only inside a project, and never over one that is there |
 | `src/spec_new.rs` | Writing the skeleton for `ratsol spec new` |
 | `src/setup.rs` | `ratsol setup` |
 | `src/doctor.rs` | `ratsol doctor` |
@@ -268,6 +298,7 @@ This layer passes raw inputs to the Lean core and never transforms anything that
 | `src/report.rs` | The report for a person |
 | `tests/verify.rs` | End-to-end tests of `ratsol verify` on the examples and on `tests/fixtures/` |
 | `tests/project.rs` | End-to-end tests of `ratsol verify` on the project in `tests/fixtures/project` |
+| `tests/init.rs` | End-to-end tests of `ratsol init` |
 | `tests/spec_new.rs` | End-to-end tests of `ratsol spec new` on the examples and on `tests/fixtures/` |
 
 ## Testing
@@ -280,7 +311,7 @@ cargo test -- --ignored     # end to end: needs solc 0.8.39, a built ratsol-lean
 
 The end-to-end tests look for ratsol-lean and ratsol-examples next to this repository, or in `$RATSOL_LEAN_DIR` and `$RATSOL_EXAMPLES_DIR`. They check every JSON result against the schema. The tests of counterexamples use the `cvc5` in `$RATSOL_CVC5`; the others run without `cvc5`, whatever `$RATSOL_CVC5` and `PATH` hold. None of them uses what `ratsol setup` installed.
 
-The installation is tested on clean Linux and macOS runners, by `.github/workflows/installation.yml`: `cargo install`, `ratsol setup`, `ratsol doctor`, `ratsol verify` on the Owner example, which must be `PROVED`, and `ratsol spec new`.
+The installation is tested on clean Linux and macOS runners, by `.github/workflows/installation.yml`: `cargo install`, `ratsol setup`, `ratsol doctor`, `ratsol verify` on the Owner example, which must be `PROVED`, `ratsol spec new`, and `ratsol verify` on the project that `ratsol init --example` writes.
 
 To move to another version of the core, change `COMMIT` in `src/lean_core.rs` to a commit on ratsol-lean's `main`.
 
