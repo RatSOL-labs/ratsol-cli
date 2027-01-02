@@ -234,6 +234,27 @@ fn does_not_specify_another_contract_with_the_example() {
 }
 
 #[test]
+fn refuses_an_example_that_would_not_be_proved() {
+    let entry = "[[contract]]\nname = \"Owner\"\nspec = \".envrc\"\n";
+    for (file, text, says) in [
+        (
+            "src/Auth.sol",
+            "contract Owner {}",
+            "src/Auth.sol declares a contract Owner already",
+        ),
+        (
+            "ratsol.toml",
+            "[[contract]]\nname = \"A\"\n",
+            "is not one of them: add a [[contract]] entry",
+        ),
+        ("ratsol.toml", entry, ".envrc is not a .spec file"),
+    ] {
+        let err = refused(dir(&[(file, text)]).path(), &["--example"]);
+        assert!(err.contains(says), "{err}");
+    }
+}
+
+#[test]
 fn changes_nothing_in_a_broken_project() {
     for (file, text) in [
         ("foundry.toml", "[profile"),
@@ -242,6 +263,10 @@ fn changes_nothing_in_a_broken_project() {
     ] {
         let err = refused(dir(&[(file, text)]).path(), &[]);
         assert!(err.starts_with(&format!("error: {file}: ")), "{err}");
+    }
+    for file in ["src", "spec"] {
+        let err = refused(dir(&[(file, "")]).path(), &[]);
+        assert_eq!(err, format!("error: {file} is not a directory\n"));
     }
     let err = refused(dir(&[("file", "")]).path(), &["file"]);
     assert!(err.starts_with("error: cannot create file: "), "{err}");

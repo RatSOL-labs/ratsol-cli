@@ -10,6 +10,7 @@ use crate::foundry::{self, Profile};
 use crate::project::{self, Project, default_src, read_optional, resolved};
 use crate::solc;
 use crate::sources::{Declared, plain};
+use crate::spec_new::destination;
 use crate::verify::working_dir;
 
 /// The contract of the example, and its source and specification, as in ratsol-examples.
@@ -167,6 +168,32 @@ impl Target {
     }
 }
 
+/// Fails if `ratsol verify` could not prove the example in `project`, with its contract in `source` and
+/// its specification in `spec`, or if `spec` is no place for a specification.
+fn check_example(project: &Project, source: &Path, spec: &Path) -> Result<(), String> {
+    destination(&project.root, spec)?;
+    if !project.includes(EXAMPLE) {
+        return Err(format!(
+            "{} lists the contracts to verify, and the example's, {EXAMPLE}, is not one of them: \
+             add a [[contract]] entry for it, or leave out --example",
+            project::FILE
+        ));
+    }
+    let source = plain(source);
+    match project
+        .declared()?
+        .iter()
+        .find(|d| d.name == EXAMPLE && d.source != source)
+    {
+        None => Ok(()),
+        Some(other) => Err(format!(
+            "{} declares a contract {EXAMPLE} already, which is the name of the example's: leave \
+             out --example",
+            other.source.display()
+        )),
+    }
+}
+
 /// Sets the directory up, and prints what it did for each file.
 pub fn run(args: &InitArgs) -> Result<(), String> {
     let given = args.dir.clone().unwrap_or_default();
@@ -202,9 +229,18 @@ pub fn run(args: &InitArgs) -> Result<(), String> {
     for path in &written {
         inside(root, path)?;
     }
+    for dir in [src, &project.spec] {
+        let path = root.join(dir);
+        if path.exists() && !path.is_dir() {
+            return Err(format!("{} is not a directory", target.name(dir)));
+        }
+    }
     // the example's specification is not for another contract of the same name
     let has_example = args.example
         && read_optional(&root.join(&source))?.is_none_or(|text| text == EXAMPLE_SOURCE);
+    if has_example {
+        check_example(&project, &source, &spec)?;
+    }
 
     target.set_up_foundry(foundry_toml.as_deref(), &foundry_src)?;
     if foundry_toml.is_none() && !args.example && !root.join(src).exists() {

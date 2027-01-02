@@ -16,7 +16,7 @@ pub fn destination(root: &Path, spec: &Path) -> Result<PathBuf, String> {
     let inside = inside(root, spec)?;
     if inside.extension().is_none_or(|e| e != "spec") {
         return Err(format!(
-            "{} is not a .spec file, and ratsol spec new writes no other",
+            "{} is not a .spec file, and ratsol writes specifications to no other",
             spec.display()
         ));
     }

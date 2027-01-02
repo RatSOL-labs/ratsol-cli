@@ -220,6 +220,11 @@ impl Project {
             .unwrap_or_else(|| self.conventional_spec(contract))
     }
 
+    /// Whether `contract` is verified if it has a specification: `ratsol.toml` lists it, or lists none.
+    pub fn includes(&self, contract: &str) -> bool {
+        self.entries.is_empty() || self.entries.iter().any(|e| e.name == contract)
+    }
+
     /// The contracts the project declares.
     pub fn declared(&self) -> Result<Vec<Declared>, String> {
         sources::declared(&self.root, &self.src, &self.libs)
