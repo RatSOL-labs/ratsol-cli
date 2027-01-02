@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use toml::{Table, Value};
+use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::solc::{self, Settings};
 
@@ -249,6 +250,50 @@ impl Profile {
     }
 }
 
+/// The `foundry.toml` `text` with the settings ratsol needs added to `[profile.default]`, and what was
+/// added, as `key = value`. A setting that is there is left as it is, whatever its value, and so are
+/// the comments and the order.
+pub fn completed(text: &str) -> Result<(String, Vec<String>), String> {
+    let profile = Profile::read(text, None)?;
+    let is_set = |key: &str| profile.0.contains_key(key);
+    let mut missing: Vec<(&str, toml_edit::Value)> = Vec::new();
+    if !is_set("solc") && !is_set("solc_version") {
+        missing.push(("solc_version", solc::VERSION.into()));
+    }
+    if !is_set("via_ir") {
+        missing.push(("via_ir", true.into()));
+    }
+    if !is_set("evm_version") {
+        missing.push(("evm_version", solc::EVM_VERSION.into()));
+    }
+    // one of the two alone already says what the optimizer does
+    if !is_set("optimizer") && !is_set("optimizer_runs") {
+        missing.push(("optimizer", true.into()));
+        missing.push(("optimizer_runs", 200.into()));
+    }
+    if missing.is_empty() {
+        return Ok((text.to_string(), Vec::new()));
+    }
+    let mut file: DocumentMut = text.parse().map_err(|e| format!("{FILE}: {e}"))?;
+    let mut table: &mut dyn TableLike = file.as_table_mut();
+    for name in ["profile", "default"] {
+        let mut new = toml_edit::Table::new();
+        // without a header of its own, unless it gets keys
+        new.set_implicit(true);
+        table = table
+            .entry(name)
+            .or_insert(Item::Table(new))
+            .as_table_like_mut()
+            .ok_or_else(|| format!("{FILE}: {name} is not a table"))?;
+    }
+    let mut added = Vec::new();
+    for (key, value) in missing {
+        added.push(format!("{key} = {value}"));
+        table.insert(key, Item::Value(value));
+    }
+    Ok((file.to_string(), added))
+}
+
 /// Where the links in the library directory `dir` lead, those in a scope of npm's (`@name`)
 /// included.
 fn links_in(dir: &Path) -> Vec<PathBuf> {
@@ -438,5 +483,79 @@ mod tests {
             p.unwrap().written_remappings("a/=t/\n\n  c=w \n").unwrap(),
             ["a/=t/", "c=w", "b/=v/"]
         );
+    }
+
+    const ADDED: &str = "solc_version = \"0.8.39\"\nvia_ir = true\nevm_version = \"cancun\"\n\
+                         optimizer = true\noptimizer_runs = 200\n";
+
+    #[test]
+    fn adds_the_settings_after_the_ones_that_are_there() {
+        // what `forge init` writes
+        let before = "[profile.default]\nsrc = \"src\"\nout = \"out\"\nlibs = [\"lib\"]\n";
+        let after =
+            "\n# See more config options https://example.org\n\n[fmt]\nline_length = 9 # short\n";
+        let (text, added) = completed(&format!("{before}{after}")).unwrap();
+        assert_eq!(text, format!("{before}{ADDED}{after}"));
+        assert_eq!(added.join("\n") + "\n", ADDED);
+        assert_eq!(completed(&text), Ok((text, vec![])));
+    }
+
+    #[test]
+    fn adds_only_what_is_missing() {
+        for (lines, adds) in [
+            (
+                "solc = \"0.8.26\"\nvia-ir = false\noptimizer = false",
+                vec!["evm_version"],
+            ),
+            (
+                "evm_version = \"osaka\"\noptimizer-runs = 7",
+                vec!["solc_version", "via_ir"],
+            ),
+        ] {
+            let before = format!("[profile.default]\n{lines}\n");
+            let (text, added) = completed(&before).unwrap();
+            assert!(text.starts_with(&before), "{text}");
+            let keys: Vec<_> = added.iter().filter_map(|a| a.split(' ').next()).collect();
+            assert_eq!(keys, adds);
+        }
+    }
+
+    #[test]
+    fn adds_to_a_profile_written_in_any_way() {
+        for before in [
+            "",
+            "# nothing here",
+            "[fmt]\nline_length = 9",
+            "[profile.ci]\nvia_ir = false\n",
+            "[profile.default.fuzz]\nruns = 5\n[profile.ci]\nvia_ir = false\n",
+            "[profile]\ndefault = { src = \"a\" }\n",
+            "profile.default.src = \"a\"\n[fmt]\nline_length = 9\n",
+        ] {
+            let (text, added) = completed(before).unwrap();
+            assert_eq!(added.len(), 5, "{before}");
+            // nothing but the new keys differs
+            let mut file: Table = text.parse().unwrap();
+            let warnings = Profile::read(&text, None).unwrap().warnings();
+            assert_eq!(warnings, [""; 0], "{text}");
+            let old: Table = before.parse().unwrap();
+            for (key, value) in &old {
+                if key != "profile" {
+                    assert_eq!(file.remove(key).as_ref(), Some(value), "{text}");
+                }
+            }
+            for (name, profile) in old
+                .get("profile")
+                .and_then(Value::as_table)
+                .into_iter()
+                .flatten()
+            {
+                for (key, value) in profile.as_table().unwrap() {
+                    assert_eq!(&file["profile"][name][key], value, "{text}");
+                }
+            }
+        }
+        for broken in ["[profile", "profile = 1", "profile.default = 1"] {
+            assert!(completed(broken).unwrap_err().starts_with("foundry.toml: "));
+        }
     }
 }
