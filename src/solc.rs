@@ -161,9 +161,9 @@ impl Default for Settings {
 }
 
 /// The standard JSON input that compiles `content`, the source unit `name`, with `release` and
-/// `settings`, and asks for what the Lean core reads: the AST of every source, and for each contract of this one the
-/// optimized Yul, the storage layout, the selectors, both bytecodes and the metadata (where solc
-/// records its version and settings).
+/// `settings`, and asks for what the Lean core reads: the AST of every source, and for each contract
+/// of this one the optimized Yul, the storage layout, the selectors, both bytecodes and the metadata
+/// (where solc records its version and settings).
 pub fn standard_json_input(
     name: &str,
     content: &str,

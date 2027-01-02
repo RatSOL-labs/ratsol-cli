@@ -256,8 +256,8 @@ impl Outcome {
     }
 }
 
-/// Compiles the contract, runs the Lean core on the output in the directory
-/// `work` and returns its result, or why it could not.
+/// Compiles the contract, runs the Lean core on the output in the directory `work` and returns its
+/// result, or why it could not.
 fn run_in(args: &VerifyArgs, tools: &Tools, job: &Job, work: &Path) -> Result<Outcome, String> {
     let spec = std::fs::canonicalize(job.spec)
         .map_err(|e| format!("cannot read {}: {e}", job.spec.display()))?;

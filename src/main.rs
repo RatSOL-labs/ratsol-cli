@@ -60,11 +60,10 @@ enum Command {
     ///
     /// Compiles each contract once via IR, with the solc (0.8.20 to 0.8.39), optimizer and remappings of
     /// the project's foundry.toml, for the EVM version cancun, or shanghai with a solc before 0.8.24,
-    /// which does not know cancun. Then asks the Lean core (ratsol-lean)
-    /// to prove that the contract's Yul meets the specification. If the proof leaves goals open, the
-    /// core asks the pinned cvc5 (1.5.0) for a counterexample and replays it. Exits with 0 if every
-    /// result is PROVED and, for a project, nothing was skipped that --allow-skipped does not allow,
-    /// and with 1 otherwise.
+    /// which does not know cancun. Then asks the Lean core (ratsol-lean) to prove that the contract's
+    /// Yul meets the specification. If the proof leaves goals open, the core asks the pinned cvc5
+    /// (1.5.0) for a counterexample and replays it. Exits with 0 if every result is PROVED and, for a
+    /// project, nothing was skipped that --allow-skipped does not allow, and with 1 otherwise.
     Verify(VerifyArgs),
 
     /// Work with specifications.
