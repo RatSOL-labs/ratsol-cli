@@ -15,7 +15,7 @@ use crate::sources::{self, Declared, plain};
 use crate::specs::{self, Found};
 
 /// The name of ratsol's own file.
-const FILE: &str = "ratsol.toml";
+pub const FILE: &str = "ratsol.toml";
 
 /// Where the specifications are if `ratsol.toml` does not say.
 const SPEC: &str = "spec";
@@ -77,10 +77,12 @@ pub struct Target {
 #[derive(Debug)]
 pub struct Project {
     pub root: PathBuf,
-    src: PathBuf,
+    /// The directory of the contracts.
+    pub src: PathBuf,
     /// The directory that Foundry takes the contracts from, if `ratsol.toml` sets `src`.
     foundry_src: Option<PathBuf>,
-    spec: PathBuf,
+    /// The directory of the specifications.
+    pub spec: PathBuf,
     libs: Vec<PathBuf>,
     entries: Vec<Entry>,
     /// The settings to compile with, or the one that ratsol cannot follow.
@@ -91,7 +93,7 @@ pub struct Project {
 }
 
 /// The text of the file `path`, or `None` if there is no such file.
-fn read_optional(path: &Path) -> Result<Option<String>, String> {
+pub fn read_optional(path: &Path) -> Result<Option<String>, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -121,6 +123,16 @@ pub fn find_root(dir: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// The directory that Foundry takes the contracts of the project in `root` from if `foundry.toml` does
+/// not say: `contracts` if that is there and `src` is not.
+pub fn default_src(root: &Path) -> PathBuf {
+    if !root.join("src").exists() && root.join("contracts").exists() {
+        "contracts".into()
+    } else {
+        "src".into()
+    }
+}
+
 impl Project {
     /// What stands in for a project where there is none: the default settings, in `dir`.
     pub fn none(dir: &Path) -> Project {
@@ -145,11 +157,7 @@ impl Project {
         forge: Option<&Path>,
     ) -> Result<Project, String> {
         let mut project = Project::none(root);
-        // as for Foundry, `contracts` if that is there and `src` is not
-        let mut foundry_src = PathBuf::from("src");
-        if !root.join("src").exists() && root.join("contracts").exists() {
-            foundry_src = "contracts".into();
-        }
+        let mut foundry_src = default_src(root);
         if let Some(text) = read_optional(&root.join(foundry::FILE))? {
             let profile = Profile::read(&text, profile)?;
             if let Some(src) = profile.src()? {

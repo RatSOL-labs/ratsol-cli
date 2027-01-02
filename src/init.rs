@@ -1,0 +1,248 @@
+//! `ratsol init`: setting a directory up as a project.
+//!
+//! Writes what is missing and never over a file that is there. Of a `foundry.toml`, it adds only the
+//! settings that are missing.
+
+use std::path::{Path, PathBuf};
+
+use crate::files::{inside, write_new};
+use crate::foundry::{self, Profile};
+use crate::project::{self, Project, default_src, read_optional, resolved};
+use crate::solc;
+use crate::sources::{Declared, plain};
+use crate::verify::working_dir;
+
+/// The contract of the example, and its source and specification, as in ratsol-examples.
+const EXAMPLE: &str = "Owner";
+const EXAMPLE_SOURCE: &str = include_str!("example/Owner.sol");
+const EXAMPLE_SPEC: &str = include_str!("example/Owner.spec");
+
+#[derive(clap::Args)]
+pub struct InitArgs {
+    /// The directory to set up, created if it is not there. Defaults to the working directory.
+    dir: Option<PathBuf>,
+
+    /// Also write an example: the contract Owner and its specification.
+    #[arg(long)]
+    example: bool,
+}
+
+/// `text` as one word for a shell.
+fn quoted(text: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@%".contains(c);
+    if !text.is_empty() && text.chars().all(is_plain) {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
+/// A new `foundry.toml`, for contracts in `src`.
+fn new_foundry(src: &Path) -> Result<String, String> {
+    let src = toml_edit::Value::from(src.display().to_string());
+    let text = format!("[profile.default]\nsrc = {src}\nout = \"out\"\nlibs = [\"lib\"]\n");
+    Ok(foundry::completed(&text)?.0)
+}
+
+/// A new `ratsol.toml`.
+fn new_config(src: &Path, spec: &Path) -> String {
+    let value = |path: &Path| toml_edit::Value::from(path.display().to_string());
+    format!("[project]\nsrc = {}\nspec = {}\n", value(src), value(spec))
+}
+
+/// The command that starts the specification of `contract`, one of `declared`.
+fn spec_new_command(contract: &Declared, declared: &[Declared]) -> String {
+    let mut command = format!("ratsol spec new {}", quoted(&contract.name));
+    if declared.iter().filter(|d| d.name == contract.name).count() > 1 {
+        let source = contract.source.display().to_string();
+        command += &format!(" --source {}", quoted(&source));
+    }
+    command
+}
+
+/// The directory that is set up.
+struct Target {
+    root: PathBuf,
+    /// The directory as given, if it is not the working directory.
+    given: PathBuf,
+}
+
+impl Target {
+    /// How to name `path`, given from the root, in the output.
+    fn name(&self, path: &Path) -> String {
+        plain(&self.given.join(path)).display().to_string()
+    }
+
+    /// How to name the directory `path`, given from the root, in the output.
+    fn dir_name(&self, path: &Path) -> String {
+        match self.name(path) {
+            name if name.is_empty() => "./".into(),
+            name => format!("{}/", name.trim_end_matches('/')),
+        }
+    }
+
+    /// `command`, to run in the root, as a command for the working directory.
+    fn command(&self, command: &str) -> String {
+        match self.name(Path::new("")) {
+            dir if dir.is_empty() => command.to_string(),
+            dir => format!("cd {} && {command}", quoted(&dir)),
+        }
+    }
+
+    /// Writes `text` to `path`, given from the root, unless there is a file, and says which.
+    fn write(&self, path: &Path, text: &str) -> Result<(), String> {
+        let to = self.root.join(path);
+        if to.exists() {
+            println!("exists   {}", self.name(path));
+        } else {
+            write_new(&to, text)?;
+            println!("created  {}", self.name(path));
+        }
+        Ok(())
+    }
+
+    /// Writes `foundry.toml`, for contracts in `src`, or adds what is missing to the one that is
+    /// there, with the text `old`.
+    fn set_up_foundry(&self, old: Option<&str>, src: &Path) -> Result<(), String> {
+        let file = Path::new(foundry::FILE);
+        let (path, name) = (self.root.join(file), self.name(file));
+        let Some(old) = old else {
+            write_new(&path, &new_foundry(src)?)?;
+            println!(
+                "created  {name}    solc {}, via IR, EVM {}, optimizer on (200 runs)",
+                solc::VERSION,
+                solc::EVM_VERSION
+            );
+            return Ok(());
+        };
+        let (new, added) = foundry::completed(old)?;
+        if added.is_empty() {
+            println!("exists   {name}");
+        } else {
+            std::fs::write(&path, &new).map_err(|e| format!("cannot write {name}: {e}"))?;
+            println!("updated  {name}    added {}", added.join(", "));
+        }
+        for warning in Profile::read(&new, None)?.warnings() {
+            eprintln!("warning: {warning}");
+        }
+        Ok(())
+    }
+
+    /// Creates the directory `dir`, given from the root, with a file that makes Git keep it, unless
+    /// there is something in it.
+    fn set_up_dir(&self, dir: &Path) -> Result<(), String> {
+        let is_used = std::fs::read_dir(self.root.join(dir))
+            .is_ok_and(|mut entries| entries.next().is_some());
+        if is_used {
+            println!("exists   {}", self.dir_name(dir));
+            return Ok(());
+        }
+        self.write(&dir.join(".gitkeep"), "")
+    }
+
+    /// Prints what there is to do next in the project.
+    fn print_next(&self) -> Result<(), String> {
+        let project = Project::read(&self.root, None, None)?;
+        let declared = project.declared()?;
+        let targets = project.targets(&declared)?;
+        let unspecified = project.unspecified(&declared, &targets);
+        let src = self.dir_name(&project.src);
+        if !unspecified.is_empty() {
+            println!("\nContracts in {src} without a specification:");
+        }
+        let width = unspecified.iter().map(|d| d.name.len()).max().unwrap_or(0);
+        for contract in &unspecified {
+            let command = self.command(&spec_new_command(contract, &declared));
+            println!("  {:width$}    {command}", contract.name);
+        }
+        if !targets.is_empty() {
+            println!("\nNext: {}", self.command("ratsol verify"));
+        } else if unspecified.is_empty() {
+            println!(
+                "\nNext: write a contract in {src}, then start its specification: {}",
+                self.command("ratsol spec new <Contract>")
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Sets the directory up, and prints what it did for each file.
+pub fn run(args: &InitArgs) -> Result<(), String> {
+    let given = args.dir.clone().unwrap_or_default();
+    let root = resolved(&working_dir()?.join(&given));
+    std::fs::create_dir_all(&root)
+        .map_err(|e| format!("cannot create {}: {e}", given.display()))?;
+    let target = Target { root, given };
+    let root = &target.root;
+
+    // everything that can be wrong with the project is found before the first file is written
+    let project = Project::read(root, None, None)?;
+    let foundry_toml = read_optional(&root.join(foundry::FILE))?;
+    let foundry_src = match &foundry_toml {
+        Some(text) => Profile::read(text, None)?.src()?,
+        None => None,
+    }
+    .unwrap_or_else(|| default_src(root));
+    let config = Path::new(project::FILE);
+    let src = if root.join(config).exists() {
+        &project.src
+    } else {
+        &foundry_src
+    };
+    let source = src.join(EXAMPLE).with_extension("sol");
+    let spec = project.spec_of(EXAMPLE, Some(&plain(&source)));
+    let mut written = vec![foundry::FILE.into(), config.into(), project.spec.clone()];
+    if foundry_toml.is_none() {
+        written.push(src.clone());
+    }
+    if args.example {
+        written.extend([source.clone(), spec.clone()]);
+    }
+    for path in &written {
+        inside(root, path)?;
+    }
+    // the example's specification is not for another contract of the same name
+    let has_example = args.example
+        && read_optional(&root.join(&source))?.is_none_or(|text| text == EXAMPLE_SOURCE);
+
+    target.set_up_foundry(foundry_toml.as_deref(), &foundry_src)?;
+    if foundry_toml.is_none() && !args.example && !root.join(src).exists() {
+        std::fs::create_dir_all(root.join(src))
+            .map_err(|e| format!("cannot create {}: {e}", src.display()))?;
+        println!("created  {}", target.dir_name(src));
+    }
+    target.write(config, &new_config(src, &project.spec))?;
+    if !has_example {
+        target.set_up_dir(&project.spec)?;
+    }
+    if args.example {
+        target.write(&source, EXAMPLE_SOURCE)?;
+    }
+    if has_example {
+        target.write(&spec, EXAMPLE_SPEC)?;
+    }
+    target.print_next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quotes_for_a_shell() {
+        for (text, word) in [
+            ("a/b-1.2", "a/b-1.2"),
+            ("my project", "'my project'"),
+            ("it's", r"'it'\''s'"),
+            ("a$b", "'a$b'"),
+        ] {
+            assert_eq!(quoted(text), word);
+        }
+    }
+
+    #[test]
+    fn the_example_is_for_the_pinned_solc() {
+        assert!(EXAMPLE_SOURCE.contains(&format!("pragma solidity {};", solc::VERSION)));
+    }
+}
