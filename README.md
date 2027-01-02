@@ -176,6 +176,11 @@ If `foundry.toml` sets no version, or there is no project, `ratsol` uses 0.8.39,
 
 On a Mac with Apple silicon, `solc` 0.8.20 to 0.8.23 needs Rosetta, since these versions have binaries for Intel only. An older `solc` has more [known bugs](https://docs.soliditylang.org/en/latest/bugs.html). A result is about the Yul that `solc` writes, so a bug in the step from Yul to bytecode is not found.
 
+Use 0.8.25 or later if you can. With an older version, some contracts that are `PROVED` with a later one are `UNKNOWN`:
+
+- before 0.8.25, one that copies a `string` or `bytes` in memory, such as a function that returns a `string` constant, or `abi.encodePacked` with a `bytes` argument: `solc` writes a loop for the copy, and loops are not supported;
+- before 0.8.26, one that calls OpenZeppelin's `Math.mulDiv` or `Math.sqrt`: `solc` writes these functions in a form that the proofs do not cover.
+
 `ratsol.toml` is optional. Its keys, all of them optional but `name`; an unknown key is an error:
 
 ```toml
@@ -226,7 +231,7 @@ Contracts in src/ without a specification:
 - **A setting that is there is never changed.** One that `ratsol verify` rejects, such as `via_ir = false`, gives a warning, and the exit code is still 0.
 - **`ratsol.toml`** is written with the directories of the contracts and the specifications, if there is none.
 - **`spec/`** is created, with a `.gitkeep` so that Git keeps it while it is empty.
-- **`--example`** also writes the contract `Owner` and its specification, which `ratsol verify` proves. If `src/Owner.sol` is there with another text, it is left alone and gets no specification. A project in which the example could not be proved is an error: another file declares a contract `Owner`, `spec/Owner.spec` is there with another text but `src/Owner.sol` is not, or `ratsol.toml` lists the contracts to verify without it.
+- **`--example`** also writes the contract `Owner`, for the version of `solc` that the project sets, and its specification, which `ratsol verify` proves. If `src/Owner.sol` is there with another text, it is left alone and gets no specification. A project in which the example could not be proved is an error: another file declares a contract `Owner`, `spec/Owner.spec` is there with another text but `src/Owner.sol` is not, or `ratsol.toml` lists the contracts to verify without it.
 
 In a directory inside another project, it makes a project of its own and warns about it. It writes only inside the directory, does not run `git init` and installs no libraries.
 
