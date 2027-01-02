@@ -207,7 +207,7 @@ Contracts in src/ without a specification:
   Counter    ratsol spec new Counter
 ```
 
-- **`foundry.toml`** is written if there is none, and `src/` with it. If there is one, only the settings in the output above that are missing from `[profile.default]` are added. `solc` counts as `solc_version`, and the optimizer is left alone if `optimizer` or `optimizer_runs` is set. Comments and the order stay as they are. With `extends`, nothing is added, since the other file may set it. These settings also change what `forge build` produces: that is the code `ratsol verify` is about.
+- **`foundry.toml`** is written if there is none, and `src/` with it. Its `src` and `libs` are the directories that Foundry uses without the file; if there is no source directory yet, `src` is the one in `ratsol.toml`. If there is one, only the settings in the output above that are missing from `[profile.default]` are added. `solc` counts as `solc_version`, and the optimizer is left alone if `optimizer` or `optimizer_runs` is set. Comments and the order stay as they are. With `extends`, nothing is added, since the other file may set it. These settings also change what `forge build` produces: that is the code `ratsol verify` is about.
 - **A setting that is there is never changed.** One that `ratsol verify` rejects, such as `via_ir = false`, gives a warning, and the exit code is still 0.
 - **`ratsol.toml`** is written with the directories of the contracts and the specifications, if there is none.
 - **`spec/`** is created, with a `.gitkeep` so that Git keeps it while it is empty.
