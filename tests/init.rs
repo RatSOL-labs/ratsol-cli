@@ -208,6 +208,19 @@ fn warns_of_a_setting_in_the_chosen_profile() {
 }
 
 #[test]
+fn warns_in_another_project() {
+    let dir = dir(&[("foundry.toml", ""), ("src/a/C.sol", "contract C {}")]);
+    let inner = dir.path().join("src/a");
+    let (_, err) = init(&inner, &[]);
+    assert!(
+        err.starts_with("warning: this directory is in the project in "),
+        "{err}"
+    );
+    // it is a project of its own now
+    assert_eq!(init(&inner, &[]).1, "");
+}
+
+#[test]
 fn follows_the_directories_of_the_project() {
     let dir = dir(&[
         ("foundry.toml", "[profile.default]\nsrc = \"contracts\"\n"),

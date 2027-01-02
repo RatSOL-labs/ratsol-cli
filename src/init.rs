@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::files::{inside, write_new};
 use crate::foundry::{self, Profile, chosen_profile};
-use crate::project::{self, Project, default_src, read_optional, resolved};
+use crate::project::{self, Project, default_src, find_root, read_optional, resolved};
 use crate::solc;
 use crate::sources::{Declared, plain};
 use crate::spec_new::destination;
@@ -203,6 +203,11 @@ pub fn run(args: &InitArgs) -> Result<(), String> {
     let target = Target { root, given };
     let root = &target.root;
 
+    let around = match find_root(root) {
+        Some(found) if found != *root => Some(found),
+        _ => None,
+    };
+
     // everything that can be wrong with the project is found before the first file is written
     let project = Project::read(root, chosen_profile().as_deref(), None)?;
     let foundry_toml = read_optional(&root.join(foundry::FILE))?;
@@ -247,6 +252,12 @@ pub fn run(args: &InitArgs) -> Result<(), String> {
         std::fs::create_dir_all(root.join(src))
             .map_err(|e| format!("cannot create {}: {e}", src.display()))?;
         println!("created  {}", target.dir_name(src));
+    }
+    if let Some(around) = around {
+        eprintln!(
+            "warning: this directory is in the project in {}; commands in it now use the new project",
+            around.display()
+        );
     }
     target.write(config, &new_config(src, &project.spec))?;
     if !has_example {
