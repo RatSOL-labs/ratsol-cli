@@ -15,6 +15,8 @@ mod lean;
 mod lean_core;
 mod paths;
 mod project;
+#[allow(dead_code)]
+mod releases;
 mod report;
 mod result;
 mod setup;
