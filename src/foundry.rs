@@ -23,6 +23,34 @@ const NOT_FOLLOWED: [&str; 5] = [
     "compilation_restrictions",
 ];
 
+/// Why ratsol cannot follow a setting.
+struct Refused {
+    /// The error that `ratsol verify` gives.
+    error: String,
+    /// The warning before there is one.
+    warning: String,
+}
+
+impl Refused {
+    /// The file does what `found` says with a setting, and ratsol needs `needs` because of `reason`.
+    fn pinned(found: &str, needs: &str, reason: &str) -> Refused {
+        let why = format!("{FILE} {found}; ratsol verify needs {needs}");
+        Refused {
+            error: format!("{why}{reason}"),
+            warning: format!("{why} and gives ERROR until it is changed"),
+        }
+    }
+}
+
+impl From<String> for Refused {
+    fn from(error: String) -> Refused {
+        Refused {
+            warning: format!("{error}; ratsol verify gives ERROR until it is changed"),
+            error,
+        }
+    }
+}
+
 /// A profile of a `foundry.toml`.
 #[derive(Debug)]
 pub struct Profile(Table);
@@ -81,44 +109,69 @@ impl Profile {
         ))
     }
 
-    /// Checks the settings ratsol pins, which `forge build` must use too.
-    fn check_pinned(&self) -> Result<(), String> {
+    /// Checks that the solc version is the one ratsol uses, if it is set.
+    fn check_solc(&self) -> Result<(), Refused> {
         // Foundry takes `solc` over `solc_version`
         for key in ["solc", "solc_version"] {
             if let Some(version) = self.get(key, "a string", Value::as_str)? {
                 if version.strip_prefix('=').unwrap_or(version) != solc::VERSION {
-                    return Err(format!(
-                        "{FILE} sets {key} = \"{version}\"; ratsol verify needs \"{}\"",
-                        solc::VERSION
+                    return Err(Refused::pinned(
+                        &format!("sets {key} = \"{version}\""),
+                        &format!("\"{}\"", solc::VERSION),
+                        "",
                     ));
                 }
                 break;
             }
         }
-        match self.get("via_ir", "a boolean", Value::as_bool)? {
-            Some(true) => {}
-            set => {
-                return Err(format!(
-                    "{FILE} {}; ratsol verify needs via_ir = true, since it proves properties of \
-                     the Yul solc produces",
-                    if set.is_some() {
-                        "sets via_ir = false"
-                    } else {
-                        "does not set via_ir"
-                    }
-                ));
-            }
-        }
-        match self.get("evm_version", "a string", Value::as_str)? {
-            Some(version) if version.eq_ignore_ascii_case("cancun") => Ok(()),
-            set => Err(format!(
-                "{FILE} {}; ratsol verify needs evm_version = \"cancun\", the version its \
-                 semantics models",
-                set.map_or("does not set evm_version".to_string(), |v| {
-                    format!("sets evm_version = \"{v}\"")
-                })
-            )),
-        }
+        Ok(())
+    }
+
+    fn check_via_ir(&self) -> Result<(), Refused> {
+        let found = match self.get("via_ir", "a boolean", Value::as_bool)? {
+            Some(true) => return Ok(()),
+            Some(false) => "sets via_ir = false",
+            None => "does not set via_ir",
+        };
+        Err(Refused::pinned(
+            found,
+            "via_ir = true",
+            ", since it proves properties of the Yul solc produces",
+        ))
+    }
+
+    fn check_evm_version(&self) -> Result<(), Refused> {
+        let found = match self.get("evm_version", "a string", Value::as_str)? {
+            Some(version) if version.eq_ignore_ascii_case(solc::EVM_VERSION) => return Ok(()),
+            Some(version) => format!("sets evm_version = \"{version}\""),
+            None => "does not set evm_version".into(),
+        };
+        Err(Refused::pinned(
+            &found,
+            &format!("evm_version = \"{}\"", solc::EVM_VERSION),
+            ", the version its semantics models",
+        ))
+    }
+
+    /// Checks the settings ratsol pins, which `forge build` must use too.
+    fn check_pinned(&self) -> Result<(), Refused> {
+        self.check_solc()?;
+        self.check_via_ir()?;
+        self.check_evm_version()
+    }
+
+    /// A warning for each setting that makes every result of `ratsol verify` an ERROR.
+    pub fn warnings(&self) -> Vec<String> {
+        [
+            self.check_followed().map_err(Refused::from),
+            self.check_solc(),
+            self.check_via_ir(),
+            self.check_evm_version(),
+            self.optimizer().map(|_| ()).map_err(Refused::from),
+        ]
+        .into_iter()
+        .filter_map(|check| Some(check.err()?.warning))
+        .collect()
     }
 
     /// Fails if a setting in `NOT_FOLLOWED` is set to something other than what it is without it.
@@ -157,7 +210,7 @@ impl Profile {
     /// The settings to compile the project in `root` with, or the one ratsol cannot follow.
     pub fn settings(&self, root: &Path, remappings: Vec<String>) -> Result<Settings, String> {
         self.check_followed()?;
-        self.check_pinned()?;
+        self.check_pinned().map_err(|refused| refused.error)?;
         let (optimizer, optimizer_runs) = self.optimizer()?;
         let mut allowed = Vec::new();
         for lib in self.libs()? {
@@ -303,6 +356,34 @@ mod tests {
             Profile::read("[profile", None)
                 .unwrap_err()
                 .starts_with("foundry.toml: ")
+        );
+    }
+
+    #[test]
+    fn warns_of_every_setting_it_rejects() {
+        let warnings = |text: &str| {
+            let text = format!("[profile.default]\n{text}");
+            Profile::read(&text, None).unwrap().warnings()
+        };
+        assert_eq!(
+            warnings("via_ir = false\nevm_version = \"osaka\"\nsolc = \"0.8.26\"\noptimizer = 1"),
+            [
+                "foundry.toml sets solc = \"0.8.26\"; ratsol verify needs \"0.8.39\" and gives \
+                 ERROR until it is changed",
+                "foundry.toml sets via_ir = false; ratsol verify needs via_ir = true and gives \
+                 ERROR until it is changed",
+                "foundry.toml sets evm_version = \"osaka\"; ratsol verify needs evm_version = \
+                 \"cancun\" and gives ERROR until it is changed",
+                "foundry.toml: optimizer is not a boolean; ratsol verify gives ERROR until it is \
+                 changed",
+            ]
+        );
+        assert_eq!(
+            warnings("via_ir = true\nevm_version = \"cancun\"\nextends = \"a.toml\""),
+            [
+                "foundry.toml sets extends, which ratsol verify does not support; ratsol verify \
+              gives ERROR until it is changed"
+            ]
         );
     }
 
