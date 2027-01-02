@@ -94,7 +94,7 @@ fn an_existing_specification_is_kept() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         stderr(&out),
-        "error: spec/Owner.spec exists, and ratsol spec new does not overwrite a file\n"
+        "error: spec/Owner.spec exists, and ratsol does not overwrite a file\n"
     );
     assert_eq!(std::fs::read_to_string(&spec).unwrap(), "mine");
 }

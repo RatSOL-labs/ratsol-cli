@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand};
 
 mod cvc5;
 mod doctor;
+mod files;
 mod foundry;
 mod install;
 mod lean;
@@ -135,7 +136,7 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
     } else {
         project.root.join(from_root)
     };
-    spec_new::check_free(&path)?;
+    files::check_free(&path)?;
     let source = match given {
         Some(source) => source,
         None => project.source_of(
@@ -159,7 +160,7 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
     let output = work.path().join("result.json");
     let request = lean::spec_new_arguments(&solc_output, &project.root, &args.contract, &output);
     let text = spec_new::parse(&lean::run(&lean_dir, &request, &output)?)?;
-    spec_new::write_new(&path, &text)?;
+    files::write_new(&path, &text)?;
     Ok(path)
 }
 
