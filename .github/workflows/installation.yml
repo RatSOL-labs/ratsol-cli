@@ -72,6 +72,12 @@ jobs:
           ratsol spec new Owner
           grep 'function setOwner(address newOwner)' spec/Owner.spec
 
+      - name: Start a project and prove its example
+        run: |
+          ratsol init hello --example
+          cd hello
+          ratsol verify
+
       - name: setup restores a binary that is gone
         run: |
           rm ~/.ratsol/bin/cvc5

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use toml::{Table, Value};
+use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::solc::{self, Settings};
 
@@ -22,6 +23,52 @@ const NOT_FOLLOWED: [&str; 5] = [
     "via_ssa_cfg",
     "compilation_restrictions",
 ];
+
+/// The name of the profile to use, if the environment gives one.
+pub fn chosen_profile() -> Option<String> {
+    std::env::var("FOUNDRY_PROFILE")
+        .ok()
+        .filter(|name| !name.is_empty())
+}
+
+/// The directories that Foundry takes the libraries of the project in `root` from if the file does not
+/// say: those of `lib` and `node_modules` that are there, or `lib` if neither is.
+pub fn default_libs(root: &Path) -> Vec<PathBuf> {
+    let mut libs: Vec<PathBuf> = vec!["lib".into(), "node_modules".into()];
+    libs.retain(|lib| root.join(lib).exists());
+    if libs.is_empty() {
+        libs.push("lib".into());
+    }
+    libs
+}
+
+/// Why ratsol cannot follow a setting.
+struct Refused {
+    /// The error that `ratsol verify` gives.
+    error: String,
+    /// The warning before there is one.
+    warning: String,
+}
+
+impl Refused {
+    /// The file does what `found` says with a setting, and ratsol needs `needs` because of `reason`.
+    fn pinned(found: &str, needs: &str, reason: &str) -> Refused {
+        let why = format!("{FILE} {found}; ratsol verify needs {needs}");
+        Refused {
+            error: format!("{why}{reason}"),
+            warning: format!("{why} and gives ERROR until it is changed"),
+        }
+    }
+}
+
+impl From<String> for Refused {
+    fn from(error: String) -> Refused {
+        Refused {
+            warning: format!("{error}; ratsol verify gives ERROR until it is changed"),
+            error,
+        }
+    }
+}
 
 /// A profile of a `foundry.toml`.
 #[derive(Debug)]
@@ -72,53 +119,81 @@ impl Profile {
             .map(PathBuf::from))
     }
 
-    /// The directories of the libraries, from the project's root.
-    pub fn libs(&self) -> Result<Vec<PathBuf>, String> {
+    /// The directories of the libraries of the project in `root`, from there.
+    pub fn libs(&self, root: &Path) -> Result<Vec<PathBuf>, String> {
         let libs = self.strings("libs")?;
         Ok(libs.map_or_else(
-            || vec!["lib".into()],
+            || default_libs(root),
             |libs| libs.into_iter().map(PathBuf::from).collect(),
         ))
     }
 
-    /// Checks the settings ratsol pins, which `forge build` must use too.
-    fn check_pinned(&self) -> Result<(), String> {
+    /// Checks that the solc version is the one ratsol uses, if it is set.
+    fn check_solc(&self) -> Result<(), Refused> {
         // Foundry takes `solc` over `solc_version`
         for key in ["solc", "solc_version"] {
             if let Some(version) = self.get(key, "a string", Value::as_str)? {
                 if version.strip_prefix('=').unwrap_or(version) != solc::VERSION {
-                    return Err(format!(
-                        "{FILE} sets {key} = \"{version}\"; ratsol verify needs \"{}\"",
-                        solc::VERSION
+                    return Err(Refused::pinned(
+                        &format!("sets {key} = \"{version}\""),
+                        &format!("\"{}\"", solc::VERSION),
+                        "",
                     ));
                 }
                 break;
             }
         }
-        match self.get("via_ir", "a boolean", Value::as_bool)? {
-            Some(true) => {}
-            set => {
-                return Err(format!(
-                    "{FILE} {}; ratsol verify needs via_ir = true, since it proves properties of \
-                     the Yul solc produces",
-                    if set.is_some() {
-                        "sets via_ir = false"
-                    } else {
-                        "does not set via_ir"
-                    }
-                ));
-            }
-        }
-        match self.get("evm_version", "a string", Value::as_str)? {
-            Some(version) if version.eq_ignore_ascii_case("cancun") => Ok(()),
-            set => Err(format!(
-                "{FILE} {}; ratsol verify needs evm_version = \"cancun\", the version its \
-                 semantics models",
-                set.map_or("does not set evm_version".to_string(), |v| {
-                    format!("sets evm_version = \"{v}\"")
-                })
-            )),
-        }
+        Ok(())
+    }
+
+    fn check_via_ir(&self) -> Result<(), Refused> {
+        let found = match self.get("via_ir", "a boolean", Value::as_bool)? {
+            Some(true) => return Ok(()),
+            Some(false) => "sets via_ir = false",
+            None => "does not set via_ir",
+        };
+        Err(Refused::pinned(
+            found,
+            "via_ir = true",
+            ", since it proves properties of the Yul solc produces",
+        ))
+    }
+
+    fn check_evm_version(&self) -> Result<(), Refused> {
+        let found = match self.get("evm_version", "a string", Value::as_str)? {
+            Some(version) if version.eq_ignore_ascii_case(solc::EVM_VERSION) => return Ok(()),
+            Some(version) => format!("sets evm_version = \"{version}\""),
+            None => "does not set evm_version".into(),
+        };
+        Err(Refused::pinned(
+            &found,
+            &format!("evm_version = \"{}\"", solc::EVM_VERSION),
+            ", the version its semantics models",
+        ))
+    }
+
+    /// Checks the settings ratsol pins, which `forge build` must use too.
+    fn check_pinned(&self) -> Result<(), Refused> {
+        self.check_solc()?;
+        self.check_via_ir()?;
+        self.check_evm_version()
+    }
+
+    /// A warning for each setting that makes every result of `ratsol verify` an ERROR.
+    pub fn warnings(&self) -> Vec<String> {
+        // what the other file sets is not known
+        let inherits = self.0.contains_key("extends");
+        [
+            self.check_followed().map_err(Refused::from),
+            self.check_solc(),
+            self.check_via_ir(),
+            self.check_evm_version(),
+            self.optimizer().map(|_| ()).map_err(Refused::from),
+        ]
+        .into_iter()
+        .take(if inherits { 1 } else { usize::MAX })
+        .filter_map(|check| Some(check.err()?.warning))
+        .collect()
     }
 
     /// Fails if a setting in `NOT_FOLLOWED` is set to something other than what it is without it.
@@ -157,10 +232,10 @@ impl Profile {
     /// The settings to compile the project in `root` with, or the one ratsol cannot follow.
     pub fn settings(&self, root: &Path, remappings: Vec<String>) -> Result<Settings, String> {
         self.check_followed()?;
-        self.check_pinned()?;
+        self.check_pinned().map_err(|refused| refused.error)?;
         let (optimizer, optimizer_runs) = self.optimizer()?;
         let mut allowed = Vec::new();
-        for lib in self.libs()? {
+        for lib in self.libs(root)? {
             let lib = root.join(lib);
             allowed.extend(links_in(&lib));
             // solc compares paths with their links resolved
@@ -194,6 +269,59 @@ impl Profile {
         }
         Ok(all)
     }
+}
+
+/// The `foundry.toml` `text` with the settings ratsol needs added to `[profile.default]`, and what was
+/// added, as `key = value`. A setting that is there is left as it is, whatever its value, and so are
+/// the comments and the order.
+pub fn completed(text: &str) -> Result<(String, Vec<String>), String> {
+    let profile = Profile::read(text, None)?;
+    let is_set = |key: &str| profile.0.contains_key(key);
+    if is_set("extends") {
+        // what is missing here may be set in the other file, and must not be changed
+        return Ok((text.to_string(), Vec::new()));
+    }
+    let mut missing: Vec<(&str, toml_edit::Value)> = Vec::new();
+    if !is_set("solc") && !is_set("solc_version") {
+        missing.push(("solc_version", solc::VERSION.into()));
+    }
+    if !is_set("via_ir") {
+        missing.push(("via_ir", true.into()));
+    }
+    if !is_set("evm_version") {
+        missing.push(("evm_version", solc::EVM_VERSION.into()));
+    }
+    // one of the two alone already says what the optimizer does
+    if !is_set("optimizer") && !is_set("optimizer_runs") {
+        missing.push(("optimizer", true.into()));
+        missing.push(("optimizer_runs", 200.into()));
+    }
+    if missing.is_empty() {
+        return Ok((text.to_string(), Vec::new()));
+    }
+    let mut file: DocumentMut = text.parse().map_err(|e| format!("{FILE}: {e}"))?;
+    let mut table: &mut dyn TableLike = file.as_table_mut();
+    for name in ["profile", "default"] {
+        let mut new = toml_edit::Table::new();
+        // without a header of its own, unless it gets keys
+        new.set_implicit(true);
+        table = table
+            .entry(name)
+            .or_insert(Item::Table(new))
+            .as_table_like_mut()
+            .ok_or_else(|| format!("{FILE}: {name} is not a table"))?;
+    }
+    let mut added = Vec::new();
+    for (key, value) in missing {
+        added.push(format!("{key} = {value}"));
+        table.insert(key, Item::Value(value));
+    }
+    let mut new = file.to_string();
+    // the lines are written with `\n`, whatever they ended with
+    if text.contains("\r\n") {
+        new = new.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    Ok((new, added))
 }
 
 /// Where the links in the library directory `dir` lead, those in a scope of npm's (`@name`)
@@ -307,6 +435,34 @@ mod tests {
     }
 
     #[test]
+    fn warns_of_every_setting_it_rejects() {
+        let warnings = |text: &str| {
+            let text = format!("[profile.default]\n{text}");
+            Profile::read(&text, None).unwrap().warnings()
+        };
+        assert_eq!(
+            warnings("via_ir = false\nevm_version = \"osaka\"\nsolc = \"0.8.26\"\noptimizer = 1"),
+            [
+                "foundry.toml sets solc = \"0.8.26\"; ratsol verify needs \"0.8.39\" and gives \
+                 ERROR until it is changed",
+                "foundry.toml sets via_ir = false; ratsol verify needs via_ir = true and gives \
+                 ERROR until it is changed",
+                "foundry.toml sets evm_version = \"osaka\"; ratsol verify needs evm_version = \
+                 \"cancun\" and gives ERROR until it is changed",
+                "foundry.toml: optimizer is not a boolean; ratsol verify gives ERROR until it is \
+                 changed",
+            ]
+        );
+        assert_eq!(
+            warnings("extends = \"a.toml\""),
+            [
+                "foundry.toml sets extends, which ratsol verify does not support; ratsol verify \
+              gives ERROR until it is changed"
+            ]
+        );
+    }
+
+    #[test]
     fn accepts_what_changes_nothing() {
         for line in [
             "solc_version = \"0.8.39\"",
@@ -357,5 +513,96 @@ mod tests {
             p.unwrap().written_remappings("a/=t/\n\n  c=w \n").unwrap(),
             ["a/=t/", "c=w", "b/=v/"]
         );
+    }
+
+    const ADDED: &str = "solc_version = \"0.8.39\"\nvia_ir = true\nevm_version = \"cancun\"\n\
+                         optimizer = true\noptimizer_runs = 200\n";
+
+    #[test]
+    fn adds_the_settings_after_the_ones_that_are_there() {
+        // what `forge init` writes
+        let before = "[profile.default]\nsrc = \"src\"\nout = \"out\"\nlibs = [\"lib\"]\n";
+        let after =
+            "\n# See more config options https://example.org\n\n[fmt]\nline_length = 9 # short\n";
+        let (text, added) = completed(&format!("{before}{after}")).unwrap();
+        assert_eq!(text, format!("{before}{ADDED}{after}"));
+        assert_eq!(added.join("\n") + "\n", ADDED);
+        assert_eq!(completed(&text), Ok((text, vec![])));
+    }
+
+    #[test]
+    fn keeps_the_line_endings() {
+        let before = "[profile.default]\r\nsrc = \"a\"\r\n\r\n[fmt]\r\nx = 1\r\n";
+        let (text, _) = completed(before).unwrap();
+        let added = ADDED.replace('\n', "\r\n");
+        assert_eq!(
+            text,
+            before.replace("\"a\"\r\n", &format!("\"a\"\r\n{added}"))
+        );
+    }
+
+    #[test]
+    fn adds_nothing_to_settings_from_another_file() {
+        let text = "[profile.default]\nextends = \"base.toml\"\n";
+        assert_eq!(completed(text), Ok((text.into(), vec![])));
+    }
+
+    #[test]
+    fn adds_only_what_is_missing() {
+        for (lines, adds) in [
+            (
+                "solc = \"0.8.26\"\nvia-ir = false\noptimizer = false",
+                vec!["evm_version"],
+            ),
+            (
+                "evm_version = \"osaka\"\noptimizer-runs = 7",
+                vec!["solc_version", "via_ir"],
+            ),
+        ] {
+            let before = format!("[profile.default]\n{lines}\n");
+            let (text, added) = completed(&before).unwrap();
+            assert!(text.starts_with(&before), "{text}");
+            let keys: Vec<_> = added.iter().filter_map(|a| a.split(' ').next()).collect();
+            assert_eq!(keys, adds);
+        }
+    }
+
+    #[test]
+    fn adds_to_a_profile_written_in_any_way() {
+        for before in [
+            "",
+            "# nothing here",
+            "[fmt]\nline_length = 9",
+            "[profile.ci]\nvia_ir = false\n",
+            "[profile.default.fuzz]\nruns = 5\n[profile.ci]\nvia_ir = false\n",
+            "[profile]\ndefault = { src = \"a\" }\n",
+            "profile.default.src = \"a\"\n[fmt]\nline_length = 9\n",
+        ] {
+            let (text, added) = completed(before).unwrap();
+            assert_eq!(added.len(), 5, "{before}");
+            // nothing but the new keys differs
+            let mut file: Table = text.parse().unwrap();
+            let warnings = Profile::read(&text, None).unwrap().warnings();
+            assert_eq!(warnings, [""; 0], "{text}");
+            let old: Table = before.parse().unwrap();
+            for (key, value) in &old {
+                if key != "profile" {
+                    assert_eq!(file.remove(key).as_ref(), Some(value), "{text}");
+                }
+            }
+            for (name, profile) in old
+                .get("profile")
+                .and_then(Value::as_table)
+                .into_iter()
+                .flatten()
+            {
+                for (key, value) in profile.as_table().unwrap() {
+                    assert_eq!(&file["profile"][name][key], value, "{text}");
+                }
+            }
+        }
+        for broken in ["[profile", "profile = 1", "profile.default = 1"] {
+            assert!(completed(broken).unwrap_err().starts_with("foundry.toml: "));
+        }
     }
 }

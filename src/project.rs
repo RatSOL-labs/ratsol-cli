@@ -15,7 +15,7 @@ use crate::sources::{self, Declared, plain};
 use crate::specs::{self, Found};
 
 /// The name of ratsol's own file.
-const FILE: &str = "ratsol.toml";
+pub const FILE: &str = "ratsol.toml";
 
 /// Where the specifications are if `ratsol.toml` does not say.
 const SPEC: &str = "spec";
@@ -77,10 +77,12 @@ pub struct Target {
 #[derive(Debug)]
 pub struct Project {
     pub root: PathBuf,
-    src: PathBuf,
+    /// The directory of the contracts.
+    pub src: PathBuf,
     /// The directory that Foundry takes the contracts from, if `ratsol.toml` sets `src`.
     foundry_src: Option<PathBuf>,
-    spec: PathBuf,
+    /// The directory of the specifications.
+    pub spec: PathBuf,
     libs: Vec<PathBuf>,
     entries: Vec<Entry>,
     /// The settings to compile with, or the one that ratsol cannot follow.
@@ -91,7 +93,7 @@ pub struct Project {
 }
 
 /// The text of the file `path`, or `None` if there is no such file.
-fn read_optional(path: &Path) -> Result<Option<String>, String> {
+pub fn read_optional(path: &Path) -> Result<Option<String>, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -121,6 +123,16 @@ pub fn find_root(dir: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// The directory that Foundry takes the contracts of the project in `root` from if `foundry.toml` does
+/// not say: `contracts` if that is there and `src` is not.
+pub fn default_src(root: &Path) -> PathBuf {
+    if !root.join("src").exists() && root.join("contracts").exists() {
+        "contracts".into()
+    } else {
+        "src".into()
+    }
+}
+
 impl Project {
     /// What stands in for a project where there is none: the default settings, in `dir`.
     pub fn none(dir: &Path) -> Project {
@@ -145,18 +157,16 @@ impl Project {
         forge: Option<&Path>,
     ) -> Result<Project, String> {
         let mut project = Project::none(root);
-        // as for Foundry, `contracts` if that is there and `src` is not
-        let mut foundry_src = PathBuf::from("src");
-        if !root.join("src").exists() && root.join("contracts").exists() {
-            foundry_src = "contracts".into();
-        }
+        let mut foundry_src = default_src(root);
+        project.src = foundry_src.clone();
+        project.libs = foundry::default_libs(root);
         if let Some(text) = read_optional(&root.join(foundry::FILE))? {
             let profile = Profile::read(&text, profile)?;
             if let Some(src) = profile.src()? {
                 project.src = src.clone();
                 foundry_src = src;
             }
-            project.libs = profile.libs()?;
+            project.libs = profile.libs(root)?;
             let remappings = match forge {
                 Some(forge) => foundry::forge_remappings(forge, root),
                 None => read_optional(&root.join("remappings.txt"))
@@ -209,6 +219,11 @@ impl Project {
             })
             .find_map(|e| e.spec.as_deref().map(plain))
             .unwrap_or_else(|| self.conventional_spec(contract))
+    }
+
+    /// Whether `contract` is verified if it has a specification: `ratsol.toml` lists it, or lists none.
+    pub fn includes(&self, contract: &str) -> bool {
+        self.entries.is_empty() || self.entries.iter().any(|e| e.name == contract)
     }
 
     /// The contracts the project declares.
@@ -494,6 +509,32 @@ mod tests {
         let settings = project.settings.unwrap();
         assert!(settings.optimizer);
         assert_eq!(settings.remappings, ["a/=lib/a/"]);
+    }
+
+    #[test]
+    fn finds_the_source_directory_as_foundry_does() {
+        let src = |files: &[(&str, &str)]| read(&dir(files)).unwrap().src;
+        let contracts = ("contracts/C.sol", "");
+        for file in ["foundry.toml", "ratsol.toml"] {
+            assert_eq!(src(&[(file, ""), contracts]), Path::new("contracts"));
+            let both = [(file, ""), contracts, ("src/C.sol", "")];
+            assert_eq!(src(&both), Path::new("src"));
+        }
+    }
+
+    #[test]
+    fn finds_the_libraries_as_foundry_does() {
+        let libs = |files: &[(&str, &str)]| read(&dir(files)).unwrap().libs;
+        let (lib, node) = (("lib/a/A.sol", ""), ("node_modules/a/A.sol", ""));
+        for file in [("foundry.toml", ""), ("ratsol.toml", "")] {
+            assert_eq!(libs(&[file]), [Path::new("lib")]);
+            assert_eq!(libs(&[file, lib]), [Path::new("lib")]);
+            assert_eq!(libs(&[file, node]), [Path::new("node_modules")]);
+            let both = ["lib", "node_modules"].map(Path::new);
+            assert_eq!(libs(&[file, lib, node]), both);
+        }
+        let set = ("foundry.toml", "[profile.default]\nlibs = [\"a\"]");
+        assert_eq!(libs(&[set, node]), [Path::new("a")]);
     }
 
     #[test]

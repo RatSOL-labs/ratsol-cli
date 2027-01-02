@@ -4,74 +4,23 @@
 //! to the specification's file, never over one that is there and never outside the project, whose
 //! `ratsol.toml` says where that file is.
 
-use std::fs::OpenOptions;
-use std::io::{ErrorKind, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-/// Why `path` is not written when it is there.
-fn exists(path: &Path) -> String {
-    format!(
-        "{} exists, and ratsol spec new does not overwrite a file",
-        path.display()
-    )
-}
-
-/// The path that `path`, given from the directory `root`, leads to: absolute and without links or
-/// `..`. What does not exist yet is kept as written. A `..` after a link is resolved as the system
-/// does, from where the link leads.
-fn followed(root: &Path, path: &Path) -> Result<PathBuf, String> {
-    let cannot =
-        |at: &Path, e| format!("cannot follow {} to {}: {e}", path.display(), at.display());
-    let mut out = std::fs::canonicalize(root).map_err(|e| cannot(root, e))?;
-    for c in path.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            c => {
-                out.push(c);
-                match out.symlink_metadata() {
-                    // this fails for a broken link
-                    Ok(_) => out = std::fs::canonicalize(&out).map_err(|e| cannot(&out, e))?,
-                    Err(e) if e.kind() == ErrorKind::NotFound => {}
-                    Err(e) => return Err(cannot(&out, e)),
-                }
-            }
-        }
-    }
-    Ok(out)
-}
+use crate::files::inside;
 
 /// Where to write the specification `spec` of the project in `root`: its path from the root, without
 /// links or `..`. Fails if that is outside the project or not a `.spec` file. Creates nothing.
 pub fn destination(root: &Path, spec: &Path) -> Result<PathBuf, String> {
-    let path = followed(root, spec)?;
-    let root = followed(root, Path::new(""))?;
-    let Ok(inside) = path.strip_prefix(&root) else {
-        return Err(format!(
-            "{} is outside the project ({}), and ratsol spec new only writes inside it",
-            spec.display(),
-            root.display()
-        ));
-    };
+    let inside = inside(root, spec)?;
     if inside.extension().is_none_or(|e| e != "spec") {
         return Err(format!(
-            "{} is not a .spec file, and ratsol spec new writes no other",
+            "{} is not a .spec file, and ratsol writes specifications to no other",
             spec.display()
         ));
     }
-    Ok(inside.to_path_buf())
-}
-
-/// Fails if there is something at `path`, a broken link included.
-pub fn check_free(path: &Path) -> Result<(), String> {
-    match path.symlink_metadata() {
-        Ok(_) => Err(exists(path)),
-        Err(_) => Ok(()),
-    }
+    Ok(inside)
 }
 
 /// What `ratsol-core spec-new` writes: the skeleton, or a status and a reason.
@@ -99,42 +48,9 @@ pub fn parse(json: &str) -> Result<String, String> {
     })
 }
 
-/// Writes `text` to the new file `path`, and creates its directory if there is none. A file that
-/// could not be written in full is removed, so that it does not stand in the way of the next run.
-pub fn write_new(path: &Path, text: &str) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| match e.kind() {
-            ErrorKind::AlreadyExists => exists(path),
-            _ => format!("cannot create {}: {e}", path.display()),
-        })?;
-    file.write_all(text.as_bytes()).map_err(|e| {
-        // the write's error is the one to report
-        let _ = std::fs::remove_file(path);
-        format!("cannot write {}: {e}", path.display())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn never_overwrites() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("spec").join("C.spec");
-        assert_eq!(check_free(&path), Ok(()));
-        assert_eq!(write_new(&path, "first"), Ok(()));
-        assert!(check_free(&path).unwrap_err().contains("exists"));
-        assert!(write_new(&path, "second").unwrap_err().contains("exists"));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
-    }
 
     /// A directory with an empty project `p` and a directory `out` next to it.
     fn project() -> (tempfile::TempDir, PathBuf) {

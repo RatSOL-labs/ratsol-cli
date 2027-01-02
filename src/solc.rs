@@ -17,6 +17,9 @@ use crate::install;
 /// The pinned version.
 pub const VERSION: &str = "0.8.39";
 
+/// The EVM version it compiles for, the one the semantics of the Lean core models.
+pub const EVM_VERSION: &str = "cancun";
+
 /// The pinned version as `solc --version` prints it.
 pub const LONG_VERSION: &str = "0.8.39+commit.ce47f2c8";
 
@@ -162,7 +165,7 @@ pub fn standard_json_input(name: &str, content: &str, settings: &Settings) -> Va
         "settings": {
             "viaIR": true,
             "optimizer": { "enabled": settings.optimizer, "runs": settings.optimizer_runs },
-            "evmVersion": "cancun",
+            "evmVersion": EVM_VERSION,
             "remappings": settings.remappings,
             "outputSelection": {
                 "*": { "": ["ast"] },

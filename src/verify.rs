@@ -11,7 +11,7 @@ use crate::report::Note;
 use crate::result::{Contract, ProjectResult, Status, VerifyResult};
 use crate::skipped::{Allowed, Kind, Skipped};
 use crate::sources::Declared;
-use crate::{cvc5, lean, lean_core, report, solc};
+use crate::{cvc5, foundry, lean, lean_core, report, solc};
 
 #[derive(clap::Args)]
 pub struct VerifyArgs {
@@ -159,9 +159,7 @@ pub fn project_in(dir: &Path) -> Result<Option<Project>, String> {
     let Some(root) = project::find_root(dir) else {
         return Ok(None);
     };
-    let profile = std::env::var("FOUNDRY_PROFILE")
-        .ok()
-        .filter(|p| !p.is_empty());
+    let profile = foundry::chosen_profile();
     let forge = find_program("forge", std::env::var_os("PATH").as_deref());
     Project::read(&root, profile.as_deref(), forge.as_deref()).map(Some)
 }

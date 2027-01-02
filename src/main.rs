@@ -7,7 +7,9 @@ use clap::{Parser, Subcommand};
 
 mod cvc5;
 mod doctor;
+mod files;
 mod foundry;
+mod init;
 mod install;
 mod lean;
 mod lean_core;
@@ -23,6 +25,7 @@ mod spec_new;
 mod specs;
 mod verify;
 
+use init::InitArgs;
 use paths::{Home, variable};
 use project::Project;
 use verify::{VerifyArgs, compile, pinned_solc, project_in, project_of, verify, working_dir};
@@ -40,6 +43,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Set a directory up as a project.
+    ///
+    /// Writes a foundry.toml with the compiler settings that `ratsol verify` needs, or adds the ones
+    /// that are missing to the one that is there, and writes a ratsol.toml and the directory spec/ for
+    /// specifications. Then lists the contracts without a specification. Never overwrites a file or
+    /// changes a setting that is there: a setting that `ratsol verify` rejects gives a warning. Exits
+    /// with 0 if everything is in place, also with a warning, and with 1 otherwise.
+    Init(InitArgs),
+
     /// Verify contracts against their specifications.
     ///
     /// With a source file, verifies one contract. Without one, verifies every contract of the
@@ -135,7 +147,7 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
     } else {
         project.root.join(from_root)
     };
-    spec_new::check_free(&path)?;
+    files::check_free(&path)?;
     let source = match given {
         Some(source) => source,
         None => project.source_of(
@@ -159,7 +171,7 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
     let output = work.path().join("result.json");
     let request = lean::spec_new_arguments(&solc_output, &project.root, &args.contract, &output);
     let text = spec_new::parse(&lean::run(&lean_dir, &request, &output)?)?;
-    spec_new::write_new(&path, &text)?;
+    files::write_new(&path, &text)?;
     Ok(path)
 }
 
@@ -179,6 +191,7 @@ fn spec_new(args: &SpecNewArgs) -> ExitCode {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
+        Command::Init(args) => exit(init::run(&args)),
         Command::Verify(args) => verify(&args),
         Command::Spec(SpecCommand::New(args)) => spec_new(&args),
         Command::Doctor => exit(Home::from_env().and_then(|home| doctor::run(&home))),
