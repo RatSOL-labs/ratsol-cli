@@ -74,9 +74,10 @@ enum Command {
     /// Install what `ratsol verify` needs.
     ///
     /// Installs into $RATSOL_HOME (~/.ratsol by default) the Lean core (ratsol-lean) at the commit
-    /// this version of the command is made for, built with elan and Lake, and the official solc
-    /// 0.8.39 and cvc5 1.5.0 binaries, checked by their SHA-256. Running it again redoes only what
-    /// is missing or wrong.
+    /// this version of the command is made for, built with elan and Lake, and the official solc and
+    /// cvc5 1.5.0 binaries, checked by their SHA-256. The solc is the release that the foundry.toml of
+    /// the project around the working directory sets, or 0.8.39. Running it again redoes only what is
+    /// missing or wrong.
     Setup(SetupArgs),
 
     /// Check what `ratsol verify` uses.

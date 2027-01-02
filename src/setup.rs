@@ -7,8 +7,10 @@ use crate::install;
 use crate::lean;
 use crate::lean_core;
 use crate::paths::{Home, find_program};
+use crate::project;
 use crate::releases;
 use crate::solc;
+use crate::verify::working_dir;
 
 /// The programs `ratsol setup` runs, and where each comes from.
 const PROGRAMS: [(&str, &str); 3] = [
@@ -39,14 +41,21 @@ pub fn run(home: &Home, lean_dir: Option<&Path>) -> Result<(), String> {
         }
         Some(dir) => checkout(dir)?,
     }
-    let solc = releases::latest();
+    // the rest is installed also if the project asks for a solc that there is none of
+    let release = working_dir().and_then(|dir| project::solc_release(&dir));
+    let solc = release
+        .clone()
+        .ok()
+        .flatten()
+        .unwrap_or_else(releases::latest);
     binary(
         &format!("solc {}", solc.version),
         &home.solc(solc),
         |path| solc::check(path, Some(solc)).map(|_| ()),
         |path| solc::download(solc, path),
     )?;
-    binary("cvc5", &home.cvc5(), cvc5::check, cvc5::download)
+    binary("cvc5", &home.cvc5(), cvc5::check, cvc5::download)?;
+    release.map(|_| ())
 }
 
 /// Builds the core in the checkout `dir`, if it is not built, and says how to use it.

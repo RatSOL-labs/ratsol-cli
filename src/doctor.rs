@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use crate::paths::{Home, find_program, variable};
 use crate::releases::{self, Release};
-use crate::{cvc5, lean, lean_core, solc};
+use crate::verify::working_dir;
+use crate::{cvc5, lean, lean_core, project, solc};
 
 /// One dependency, as a line of the report.
 #[derive(Debug, PartialEq, Eq)]
@@ -244,7 +245,7 @@ pub fn run(home: &Home) -> Result<(), String> {
             variable("RATSOL_SOLC"),
             |release| home.solc(release),
             user_home,
-            Ok(None),
+            working_dir().and_then(|dir| project::solc_release(&dir)),
         ),
         cvc5_line(variable("RATSOL_CVC5"), home.cvc5(), path),
         foundry_line(find_program("forge", path)),

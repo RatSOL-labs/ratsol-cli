@@ -10,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Deserialize;
 
 use crate::foundry::{self, Profile};
+use crate::releases::Release;
 use crate::solc::Settings;
 use crate::sources::{self, Declared, plain};
 use crate::specs::{self, Found};
@@ -130,6 +131,16 @@ pub fn default_src(root: &Path) -> PathBuf {
         "contracts".into()
     } else {
         "src".into()
+    }
+}
+
+/// The solc release that the `foundry.toml` of the project around the directory `dir` sets, if there is
+/// one and it does.
+pub fn solc_release(dir: &Path) -> Result<Option<&'static Release>, String> {
+    let file = find_root(dir).map(|root| root.join(foundry::FILE));
+    match file.as_deref().map(read_optional).transpose()?.flatten() {
+        Some(text) => Profile::read(&text, foundry::chosen_profile().as_deref())?.release(),
+        None => Ok(None),
     }
 }
 
@@ -535,6 +546,24 @@ mod tests {
         }
         let set = ("foundry.toml", "[profile.default]\nlibs = [\"a\"]");
         assert_eq!(libs(&[set, node]), [Path::new("a")]);
+    }
+
+    #[test]
+    fn finds_the_solc_release_of_the_project() {
+        let release = |files: &[(&str, &str)], at: &str| {
+            let dir = dir(files);
+            solc_release(&dir.path().join(at)).map(|r| r.map(|r| r.version.as_str()))
+        };
+        let sets = |version: &str| format!("[profile.default]\nsolc = \"{version}\"\n");
+        let source = ("src/C.sol", "");
+        assert_eq!(
+            release(&[("foundry.toml", &sets("0.8.24")), source], "src"),
+            Ok(Some("0.8.24"))
+        );
+        for file in [("foundry.toml", FOUNDRY), ("ratsol.toml", "")] {
+            assert_eq!(release(&[file, source], "src"), Ok(None));
+        }
+        assert!(release(&[("foundry.toml", &sets("0.8.19"))], "").is_err());
     }
 
     #[test]
