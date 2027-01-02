@@ -1,6 +1,7 @@
 //! `ratsol verify` end to end.
 //!
-//! Most of these tests need solc 0.8.39 (solc-select's copy, or `RATSOL_SOLC`) and a ratsol-lean
+//! Most of these tests need solc 0.8.39 (solc-select's copy, or `RATSOL_SOLC`), one needs solc-select's
+//! copies of 0.8.20 and 0.8.24 and no `RATSOL_SOLC`, and they need a ratsol-lean
 //! checkout built with `ratsol setup --lean-dir` (`RATSOL_LEAN_DIR`, or `../ratsol-lean` next to
 //! this repository), and they read the examples of ratsol-examples (`RATSOL_EXAMPLES_DIR`, or
 //! `../ratsol-examples`). They are ignored by default; run them with
@@ -467,9 +468,51 @@ fn a_compile_error_is_an_error() {
     );
 }
 
+/// The oldest release, and the first one for cancun. The other tests use the latest.
+#[test]
+#[ignore = "needs solc 0.8.20 and 0.8.24 and a built ratsol-lean"]
+fn older_releases_of_solc_are_proved() {
+    let example = std::fs::read_to_string(examples_dir().join("src/Owner.sol")).unwrap();
+    for (version, evm) in [("0.8.20", "shanghai"), ("0.8.24", "cancun")] {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "foundry.toml",
+            &format!(
+                "[profile.default]\nsolc_version = \"{version}\"\nevm_version = \"{evm}\"\n\
+                 via_ir = true\noptimizer = true\n"
+            ),
+        );
+        write("src/Owner.sol", &example.replace("0.8.39", version));
+        let spec = std::fs::read_to_string(examples_dir().join("spec/Owner.spec")).unwrap();
+        write("spec/Owner.spec", &spec);
+        let (code, r) = verify_json(dir.path(), &["src/Owner.sol"]);
+        assert_eq!(r["status"], "PROVED", "{r:#}");
+        assert_eq!(code, 0);
+        let compiler = &r["compiler"];
+        let long_version = compiler["version"].as_str().unwrap();
+        assert!(long_version.starts_with(version), "{long_version}");
+        assert_eq!(compiler["evmVersion"], evm);
+    }
+}
+
 #[test]
 #[ignore = "needs a ratsol-lean checkout"]
-fn a_solc_that_is_not_the_pinned_binary_is_an_error() {
+fn supports_the_releases_of_solc_that_the_core_does() {
+    let list = |dir: &Path| std::fs::read_to_string(dir.join("solc-versions.json")).unwrap();
+    assert_eq!(
+        list(Path::new(env!("CARGO_MANIFEST_DIR"))),
+        list(&lean_dir())
+    );
+}
+
+#[test]
+#[ignore = "needs a ratsol-lean checkout"]
+fn a_solc_that_is_not_an_official_binary_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let fake = dir.path().join("solc");
     std::fs::write(&fake, "not solc").unwrap();
@@ -489,7 +532,8 @@ fn a_solc_that_is_not_the_pinned_binary_is_an_error() {
         r["reason"]
             .as_str()
             .unwrap()
-            .contains("is not the official solc 0.8.39 binary")
+            .contains("is not the official solc 0.8.39 binary"),
+        "{r:#}"
     );
 }
 
