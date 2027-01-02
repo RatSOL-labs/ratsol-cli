@@ -289,6 +289,18 @@ fn keeps_the_libraries_that_foundry_finds() {
 }
 
 #[test]
+fn writes_the_example_for_the_solc_of_the_project() {
+    let dir = dir(&[("foundry.toml", "[profile.default]\nsolc = \"0.8.20\"\n")]);
+    init(dir.path(), &["--example"]);
+    let written = files(dir.path());
+    assert!(written["src/Owner.sol"].contains("\npragma solidity 0.8.20;\n"));
+    assert!(written["foundry.toml"].contains("\nevm_version = \"shanghai\"\n"));
+    // the same source is still the example the second time
+    let (out, _) = init(dir.path(), &["--example"]);
+    assert!(out.contains("exists   spec/Owner.spec\n"), "{out}");
+}
+
+#[test]
 fn does_not_specify_another_contract_with_the_example() {
     let source = "contract Owner { uint256 x; }";
     let dir = dir(&[("src/Owner.sol", source)]);
