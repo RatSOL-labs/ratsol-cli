@@ -32,7 +32,7 @@ ratsol doctor
 | Path | What |
 |---|---|
 | `lean/<version of ratsol>/` | [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean), at the commit this version of the command is made for, with `ratsol-core` and the `Ratsol` library built. The first build takes a while: it downloads Mathlib's build cache and several gigabytes in all |
-| `solc/0.8.39/solc` | The official `solc` 0.8.39 binary, from [binaries.soliditylang.org](https://binaries.soliditylang.org) |
+| `solc/0.8.39/solc` | The official `solc` 0.8.39 binary, from [binaries.soliditylang.org](https://binaries.soliditylang.org). *Not released yet:* in a project that sets another [supported version](#the-version-of-solc), that one, in a directory of its own |
 | `bin/cvc5` | The official `cvc5` binary, from the static release of [cvc5 1.5.0](https://github.com/cvc5/cvc5/releases/tag/cvc5-1.5.0) |
 
 Both binaries are checked by a SHA-256 that is part of the command, before they are run or put in place. Running `ratsol setup` again redoes only what is missing or wrong. To upgrade, run `cargo install` with the tag of the new release, then `ratsol setup` again: `ratsol verify` does not use a core made for another version.
@@ -87,7 +87,7 @@ The theorem about the deployment is listed after the one about the functions.
 |---|---|
 | `--spec <file>` | The specification; defaults to `spec/<Contract>.spec` in the project. Only with a source file |
 | `--contract <name>` | The contract to verify; defaults to the source file's name without its extension. Only with a source file |
-| `--solc <path>` | The `solc` binary; defaults to `$RATSOL_SOLC`, then to the one `ratsol setup` installed, then to solc-select's copy of 0.8.39 |
+| `--solc <path>` | The `solc` binary; defaults to `$RATSOL_SOLC`, then to the one `ratsol setup` installed, then to solc-select's copy. It must be the official binary of the [version](#the-version-of-solc) that is used |
 | `--cvc5 <path>` | The `cvc5` binary, to look for a counterexample; defaults to `$RATSOL_CVC5`, then to the one `ratsol setup` installed, then to `cvc5` on `PATH`. Without one, a contract that is not proved is `UNKNOWN`, never `DISPROVED` |
 | `--lean-dir <dir>` | A built checkout of ratsol-lean; defaults to `$RATSOL_LEAN_DIR`, then to the core `ratsol setup` installed |
 | `--json` | Print the result, or the results of a project, as JSON instead of a report |
@@ -97,7 +97,7 @@ The theorem about the deployment is listed after the one about the functions.
 
 `ratsol verify` exits with 0 if every result is `PROVED` and with 1 otherwise. A usage error exits with 2. On `main`, but not in a release yet, a project also exits with 1 if something was [skipped](#what-was-skipped) without permission.
 
-In a project, the source is named by its path from the project's root and compiled with the project's settings, as described below. Outside one, it is named by its path as given and compiled with the optimizer on and 200 runs. `solc` writes that name into the Yul and the metadata, so the hashes in the report depend on it.
+In a project, the source is named by its path from the project's root and compiled with the project's settings, as described below. Outside one, it is named by its path as given and compiled with the optimizer on and 200 runs, by `solc` 0.8.39 if `--solc` does not give another version. `solc` writes that name into the Yul and the metadata, so the hashes in the report depend on it.
 
 A specification says when each function reverts and what holds after a call that does not. The language is described in [`ratsol-lean`](https://github.com/RatSOL-labs/ratsol-lean#specifications), and [`ratsol-examples`](https://github.com/RatSOL-labs/ratsol-examples/tree/main/spec) has fifteen to start from.
 
@@ -155,11 +155,26 @@ The contracts are compiled with the settings of `foundry.toml`, from `[profile.d
 | `libs` | Directories `solc` may read imports from. Without it, `lib` and `node_modules`, whichever are there |
 | `remappings`, and `remappings.txt` | Passed to `solc`. If `forge` is on `PATH`, `ratsol` asks it (`forge remappings`), which adds the remappings Foundry infers from the libraries |
 | `optimizer`, `optimizer_runs` | Passed to `solc`. As in Foundry, the optimizer is off if neither is set |
-| `solc_version` or `solc` | Must be `0.8.39`, if set |
+| `solc_version` or `solc` | Must be `0.8.39`, if set. *Not released yet:* one version from `0.8.20` to `0.8.39`, see [below](#the-version-of-solc) |
 | `via_ir` | Must be `true` |
-| `evm_version` | Must be `cancun` |
+| `evm_version` | Must be `cancun`. *Not released yet:* `shanghai` with `solc` 0.8.20 to 0.8.23 |
 
 Another value of the last three, or no `via_ir` or `evm_version`, makes every result an `ERROR` that names the setting. So does a setting that changes the Yul and that `ratsol` does not follow: `extends`, `optimizer_details`, `revert_strings`, `via_ssa_cfg` or `compilation_restrictions`. Settings that change only the metadata, such as `bytecode_hash`, are not read: with one, the bytecode hashes in the report differ from those of your build. Neither are Foundry's global configuration and its environment variables other than `$FOUNDRY_PROFILE`, except by `forge remappings`.
+
+#### The version of `solc`
+
+> Versions other than 0.8.39 are on `main`. They are not in a release yet.
+
+| `solc_version` | `evm_version` |
+|---|---|
+| `0.8.24` to `0.8.39` | `cancun` |
+| `0.8.20` to `0.8.23` | `shanghai`, since these versions do not know `cancun` |
+
+`ratsol setup` installs the version that the project sets, so run it in the project's directory, and again after you change the version. `ratsol doctor` checks that version there.
+
+If `foundry.toml` sets no version, or there is no project, `ratsol` uses 0.8.39, or the version of the binary that `--solc` or `$RATSOL_SOLC` gives. Without `solc_version`, Foundry chooses a version from the `pragma` of the sources, which can be another one: set it, so that both compile the same code.
+
+On a Mac with Apple silicon, `solc` 0.8.20 to 0.8.23 needs Rosetta, since these versions have binaries for Intel only. An older `solc` has more [known bugs](https://docs.soliditylang.org/en/latest/bugs.html). A result is about the Yul that `solc` writes, so a bug in the step from Yul to bytecode is not found.
 
 `ratsol.toml` is optional. Its keys, all of them optional but `name`; an unknown key is an error:
 
@@ -207,7 +222,7 @@ Contracts in src/ without a specification:
   Counter    ratsol spec new Counter
 ```
 
-- **`foundry.toml`** is written if there is none, and `src/` with it. Its `src` and `libs` are the directories that Foundry uses without the file; if there is no source directory yet, `src` is the one in `ratsol.toml`. If there is one, only the settings in the output above that are missing from `[profile.default]` are added. `solc` counts as `solc_version`, and the optimizer is left alone if `optimizer` or `optimizer_runs` is set. Comments and the order stay as they are. With `extends`, nothing is added, since the other file may set it. These settings also change what `forge build` produces: that is the code `ratsol verify` is about.
+- **`foundry.toml`** is written if there is none, and `src/` with it. Its `src` and `libs` are the directories that Foundry uses without the file; if there is no source directory yet, `src` is the one in `ratsol.toml`. If there is one, only the settings in the output above that are missing from `[profile.default]` are added. `solc` counts as `solc_version`, `evm_version` is the one for the version that is set, and the optimizer is left alone if `optimizer` or `optimizer_runs` is set. Comments and the order stay as they are. With `extends`, nothing is added, since the other file may set it. These settings also change what `forge build` produces: that is the code `ratsol verify` is about.
 - **A setting that is there is never changed.** One that `ratsol verify` rejects, such as `via_ir = false`, gives a warning, and the exit code is still 0.
 - **`ratsol.toml`** is written with the directories of the contracts and the specifications, if there is none.
 - **`spec/`** is created, with a `.gitkeep` so that Git keeps it while it is empty.
@@ -259,12 +274,12 @@ The report lists what the result relies on without proof (the trusted computing 
 
 `cvc5` must be the official 1.5.0 binary, checked by its SHA-256 and its `--version`, so that a result can be reproduced. One given with `--cvc5` or `$RATSOL_CVC5`, or installed by `ratsol setup`, that is not is an error; one on `PATH` that is not is left out. When no `cvc5` is used and a function of an `UNKNOWN` result has open goals, `ratsol verify` says why on stderr.
 
-With `--json` and a source file, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v1.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v1.schema.json) in ratsol-lean. [`schema/README.md`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/README.md) there describes every field. If the CLI gets no result from the core (no `solc`, a `solc` or a `cvc5` that is not the pinned binary, no usable Lean core, or `ratsol-core` itself failed), it writes an `ERROR` result of its own in the same form. That result has the reason and nothing else: `trusted` is empty, because the list comes from the core.
+With `--json` and a source file, the output is the Lean core's result, unchanged, in the form of [`schema/verify-result.v1.schema.json`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/verify-result.v1.schema.json) in ratsol-lean. [`schema/README.md`](https://github.com/RatSOL-labs/ratsol-lean/blob/main/schema/README.md) there describes every field. If the CLI gets no result from the core (no `solc`, a `solc` or a `cvc5` that is not the official binary, no usable Lean core, or `ratsol-core` itself failed), it writes an `ERROR` result of its own in the same form. That result has the reason and nothing else: `trusted` is empty, because the list comes from the core.
 
 ## How it works
 
-1. Checks that `solc` is the official 0.8.39 binary, by its SHA-256 and its `--version`, and that `cvc5`, if there is one, is the official 1.5.0 binary.
-2. Compiles the source once with standard JSON: via IR, for EVM version `cancun`, with the project's optimizer settings and remappings. It asks for the AST, the optimized Yul (`irOptimized`), the storage layout, the selectors, the creation and runtime bytecode, and the metadata. The Yul that is verified and the bytecode whose hashes are reported therefore come from the same run.
+1. Checks that `solc` is the official binary of the version that is used, by its SHA-256 and its `--version`, and that `cvc5`, if there is one, is the official 1.5.0 binary.
+2. Compiles the source once with standard JSON: via IR, for the EVM version that goes with the version of `solc`, with the project's optimizer settings and remappings. It asks for the AST, the optimized Yul (`irOptimized`), the storage layout, the selectors, the creation and runtime bytecode, and the metadata. The Yul that is verified and the bytecode whose hashes are reported therefore come from the same run.
 3. Runs `lake exe ratsol-core verify` in the ratsol-lean checkout on `solc`'s output and the specification, both unchanged, with `--cvc5` if there is one. If the proof leaves goals open, the core gives each open goal to `cvc5` as an SMT query and replays the call of each model, until the replay confirms one.
 4. Prints the core's result.
 
@@ -291,7 +306,8 @@ This layer passes raw inputs to the Lean core and never transforms anything that
 | `src/paths.rs` | Where `ratsol setup` installs, and finding programs on `PATH` |
 | `src/install.rs` | Downloading a binary and putting it in place |
 | `src/lean_core.rs` | The pinned Lean core: fetching it, building it, checking it |
-| `src/solc.rs` | The pinned `solc`: finding it, downloading it, checking it, compiling with it |
+| `solc-versions.json`, `src/releases.rs` | The supported versions of `solc`, each with its EVM version and the SHA-256 of its binaries: a copy of the file in ratsol-lean |
+| `src/solc.rs` | `solc`: finding it, downloading it, checking it, compiling with it |
 | `src/cvc5.rs` | The pinned `cvc5`: finding it, downloading it, checking it |
 | `src/lean.rs` | Running the Lean core from a ratsol-lean checkout |
 | `src/result.rs` | The result the core writes (schema version 1), and the results of a project |
@@ -305,7 +321,8 @@ This layer passes raw inputs to the Lean core and never transforms anything that
 
 ```bash
 cargo test                  # unit tests
-cargo test -- --ignored     # end to end: needs solc 0.8.39, a built ratsol-lean, ratsol-examples
+cargo test -- --ignored     # end to end: needs solc 0.8.20, 0.8.24 and 0.8.39 (solc-select install),
+                            # a built ratsol-lean, ratsol-examples
                             # and RATSOL_CVC5, the official cvc5 1.5.0 binary
 ```
 
