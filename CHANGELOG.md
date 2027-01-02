@@ -27,6 +27,7 @@ A project with `src = "."` and libraries inside it needs `--allow-skipped lib` i
 
 ### Fixed
 
+- A project whose contracts are in `contracts/`, without a `src/` and without `src` in `foundry.toml`, is read as Foundry reads it. `ratsol` looked in `src/` and found no contract.
 - **A misleading `PROVED` for memory that no gas pays for.** On chain, memory costs more the further out it is, so a call that uses an address such as `shl(200, 1)` always runs out of gas, whatever its gas limit. The core does not model gas and went on: a function with `log0(shl(200, 1), 1)` in inline assembly was `PROVED` to revert only if it is sent ether, and `DISPROVED` for a specification that says it always reverts. A contract is now `UNSUPPORTED` if its code or its constructor is known to use memory after the first 2^30 bytes (1 GiB), with a builtin in inline assembly or with an allocation such as `new bytes(2 ** 40)`. The address may come from a constant, arithmetic, a function or one of two branches. The reason names the place. An access of 0 bytes costs nothing and is not refused. An address or a length that depends on a parameter, storage or memory is not recognized, so `PROVED` still says nothing about running out of gas there. If you have a result for a contract with inline assembly that computes memory addresses, verify it again.
 
 ### Added

@@ -158,6 +158,7 @@ impl Project {
     ) -> Result<Project, String> {
         let mut project = Project::none(root);
         let mut foundry_src = default_src(root);
+        project.src = foundry_src.clone();
         if let Some(text) = read_optional(&root.join(foundry::FILE))? {
             let profile = Profile::read(&text, profile)?;
             if let Some(src) = profile.src()? {
@@ -502,6 +503,17 @@ mod tests {
         let settings = project.settings.unwrap();
         assert!(settings.optimizer);
         assert_eq!(settings.remappings, ["a/=lib/a/"]);
+    }
+
+    #[test]
+    fn finds_the_source_directory_as_foundry_does() {
+        let src = |files: &[(&str, &str)]| read(&dir(files)).unwrap().src;
+        let contracts = ("contracts/C.sol", "");
+        for file in ["foundry.toml", "ratsol.toml"] {
+            assert_eq!(src(&[(file, ""), contracts]), Path::new("contracts"));
+            let both = [(file, ""), contracts, ("src/C.sol", "")];
+            assert_eq!(src(&both), Path::new("src"));
+        }
     }
 
     #[test]
