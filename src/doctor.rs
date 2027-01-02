@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::paths::{Home, find_program, variable};
+use crate::releases::{self, Release};
 use crate::{cvc5, lean, lean_core, solc};
 
 /// One dependency, as a line of the report.
@@ -107,12 +108,26 @@ fn lean_line(lean: Option<PathBuf>, core: Option<&Path>) -> Line {
     }
 }
 
-fn solc_line(given: Option<PathBuf>, installed: PathBuf, user_home: Option<&Path>) -> Line {
+/// The solc for a project that sets `wanted`, if it sets a release.
+fn solc_line(
+    given: Option<PathBuf>,
+    installed: impl Fn(&Release) -> PathBuf,
+    user_home: Option<&Path>,
+    wanted: Result<Option<&'static Release>, String>,
+) -> Line {
     const NAME: &str = "solc";
-    let found = solc::locate(None, given, Some(installed.clone()), user_home);
-    match found {
+    let wanted = match wanted {
+        Ok(wanted) => wanted,
+        Err(e) => return Line::bad(NAME, None, "unknown", e),
+    };
+    let release = wanted.unwrap_or_else(releases::latest);
+    let installed = installed(release);
+    match solc::locate(None, given, Some(installed.clone()), user_home, release) {
         Err(e) => Line::bad(NAME, Some(installed), "missing", e),
-        Ok(path) => binary_line(NAME, path, &installed, solc::LONG_VERSION, solc::check),
+        Ok(path) => match solc::check(&path, wanted) {
+            Ok(found) => Line::good(NAME, path, &found.long_version, "sha256 ok"),
+            Err(e) => bad_binary(NAME, path, &installed, e),
+        },
     }
 }
 
@@ -140,16 +155,19 @@ fn binary_line(
 ) -> Line {
     match check(&path) {
         Ok(()) => Line::good(name, path, version, "sha256 ok"),
-        Err(e) => {
-            let state = if path.is_file() { "wrong" } else { "missing" };
-            let remedy = if path == installed {
-                "run `ratsol setup`"
-            } else {
-                "use the official binary, or the one `ratsol setup` installs"
-            };
-            Line::bad(name, Some(path), state, format!("{e}\n{remedy}"))
-        }
+        Err(e) => bad_binary(name, path, installed, e),
     }
+}
+
+/// A binary at `path` that is missing or wrong, as `problem` says.
+fn bad_binary(name: &'static str, path: PathBuf, installed: &Path, problem: String) -> Line {
+    let state = if path.is_file() { "wrong" } else { "missing" };
+    let remedy = if path == installed {
+        "run `ratsol setup`"
+    } else {
+        "use the official binary, or the one `ratsol setup` installs"
+    };
+    Line::bad(name, Some(path), state, format!("{problem}\n{remedy}"))
 }
 
 /// Foundry's `forge`, which a proof does not need.
@@ -222,7 +240,12 @@ pub fn run(home: &Home) -> Result<(), String> {
     let lines = [
         core,
         lean_line(find_program("lean", path), core_dir.as_deref()),
-        solc_line(variable("RATSOL_SOLC"), home.solc(), user_home),
+        solc_line(
+            variable("RATSOL_SOLC"),
+            |release| home.solc(release),
+            user_home,
+            Ok(None),
+        ),
         cvc5_line(variable("RATSOL_CVC5"), home.cvc5(), path),
         foundry_line(find_program("forge", path)),
     ];
@@ -251,7 +274,7 @@ mod tests {
         let lines = [
             core_line(None, at("core")),
             lean_line(None, None),
-            solc_line(None, at("solc"), None),
+            solc_line(None, |_| at("solc"), None, Ok(None)),
             cvc5_line(None, at("cvc5"), None),
         ];
         for line in &lines {
@@ -260,7 +283,7 @@ mod tests {
         }
         assert_eq!(lines[2].path, Some(at("solc")));
         // a file that is named but is not there is missing too
-        let named = solc_line(Some(at("named")), at("solc"), None);
+        let named = solc_line(Some(at("named")), |_| at("solc"), None, Ok(None));
         assert_eq!(
             (named.path, named.state),
             (Some(at("named")), "missing".into())
@@ -277,12 +300,22 @@ mod tests {
         for line in [
             core_line(None, dir.path().to_path_buf()),
             core_line(Some(dir.path().to_path_buf()), "/none".into()),
-            solc_line(None, file.clone(), None),
+            solc_line(None, |_| file.clone(), None, Ok(None)),
             cvc5_line(Some(file.clone()), "/none".into(), None),
         ] {
             assert_eq!(line.state, "wrong", "{line:?}");
             assert!(line.problem.is_some(), "{line:?}");
         }
+    }
+
+    #[test]
+    fn looks_for_the_solc_of_the_project() {
+        let at = |release: &Release| Path::new("/none").join(&release.version);
+        let line = solc_line(None, at, None, Ok(releases::find("0.8.24")));
+        assert_eq!(line.path, Some("/none/0.8.24".into()));
+        assert!(line.problem.unwrap().starts_with("no solc 0.8.24 found"));
+        let line = solc_line(None, at, None, Err("not supported".into()));
+        assert_eq!(line.problem, Some("not supported".into()));
     }
 
     #[test]

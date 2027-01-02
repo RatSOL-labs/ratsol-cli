@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::files::{inside, write_new};
 use crate::foundry::{self, Profile, chosen_profile};
 use crate::project::{self, Project, default_src, find_root, read_optional, resolved};
-use crate::solc;
+use crate::releases;
 use crate::sources::{Declared, plain};
 use crate::spec_new::destination;
 use crate::verify::working_dir;
@@ -113,10 +113,10 @@ impl Target {
                 &path,
                 &new_foundry(src, &foundry::default_libs(&self.root))?,
             )?;
+            let solc = releases::latest();
             println!(
                 "created  {name}    solc {}, via IR, EVM {}, optimizer on (200 runs)",
-                solc::VERSION,
-                solc::EVM_VERSION
+                solc.version, solc.evm_version
             );
             return Ok(());
         };
@@ -308,7 +308,9 @@ mod tests {
     }
 
     #[test]
-    fn the_example_is_for_the_pinned_solc() {
-        assert!(EXAMPLE_SOURCE.contains(&format!("pragma solidity {};", solc::VERSION)));
+    fn the_example_is_for_the_solc_it_sets() {
+        assert!(
+            EXAMPLE_SOURCE.contains(&format!("pragma solidity {};", releases::latest().version))
+        );
     }
 }

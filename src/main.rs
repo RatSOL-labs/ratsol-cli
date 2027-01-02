@@ -15,7 +15,6 @@ mod lean;
 mod lean_core;
 mod paths;
 mod project;
-#[allow(dead_code)]
 mod releases;
 mod report;
 mod result;
@@ -30,7 +29,7 @@ mod verify;
 use init::InitArgs;
 use paths::{Home, variable};
 use project::Project;
-use verify::{VerifyArgs, compile, pinned_solc, project_in, project_of, verify, working_dir};
+use verify::{VerifyArgs, compile, find_solc, project_in, project_of, verify, working_dir};
 
 #[derive(Parser)]
 #[command(
@@ -59,8 +58,9 @@ enum Command {
     /// With a source file, verifies one contract. Without one, verifies every contract of the
     /// Foundry project around the working directory that has a specification.
     ///
-    /// Compiles each contract once with the pinned solc (0.8.39, via IR, EVM version cancun), and the
-    /// optimizer and remappings of the project's foundry.toml, then asks the Lean core (ratsol-lean)
+    /// Compiles each contract once via IR, with the solc (0.8.20 to 0.8.39), optimizer and remappings of
+    /// the project's foundry.toml, for the EVM version cancun, or shanghai with a solc before 0.8.24,
+    /// which does not know cancun. Then asks the Lean core (ratsol-lean)
     /// to prove that the contract's Yul meets the specification. If the proof leaves goals open, the
     /// core asks the pinned cvc5 (1.5.0) for a counterexample and replays it. Exits with 0 if every
     /// result is PROVED and, for a project, nothing was skipped that --allow-skipped does not allow,
@@ -82,7 +82,8 @@ enum Command {
     /// Check what `ratsol verify` uses.
     ///
     /// Prints where the Lean core, Lean, solc, cvc5 and Foundry's forge are, their versions, and
-    /// whether each is right: the core at its commit and built, the binaries by their SHA-256.
+    /// whether each is right: the core at its commit and built, the binaries by their SHA-256, and
+    /// solc as the release that the project around the working directory needs.
     /// Exits with 1 if any is missing or wrong, except forge, which is optional.
     Doctor,
 }
@@ -98,7 +99,7 @@ struct SetupArgs {
 enum SpecCommand {
     /// Write a skeleton specification for a contract to spec/<CONTRACT>.spec in the project.
     ///
-    /// Compiles the contract with the pinned solc and asks the Lean core, both found as `ratsol
+    /// Compiles the contract with solc and asks the Lean core, both found as `ratsol
     /// verify` finds them, for a skeleton: a block for every function a call reaches by selector,
     /// public getters included, each with a TODO comment in place of its clauses. Never overwrites
     /// a file, and writes only a .spec file inside the project. Exits with 0 if the file was written
@@ -159,7 +160,7 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
         )?,
     };
     let home = Home::from_env().ok();
-    let solc_path = pinned_solc(None, home.as_ref())?;
+    let solc = find_solc(None, home.as_ref(), &project)?;
     let lean_dir = lean::locate(
         None,
         variable("RATSOL_LEAN_DIR"),
@@ -169,7 +170,7 @@ fn run_spec_new(args: &SpecNewArgs) -> Result<PathBuf, String> {
         .prefix("ratsol-spec-new-")
         .tempdir()
         .map_err(|e| format!("cannot create a working directory: {e}"))?;
-    let solc_output = compile(&solc_path, &project, &source, work.path())?;
+    let solc_output = compile(&solc, &project, &source, work.path())?;
     let output = work.path().join("result.json");
     let request = lean::spec_new_arguments(&solc_output, &project.root, &args.contract, &output);
     let text = spec_new::parse(&lean::run(&lean_dir, &request, &output)?)?;

@@ -7,6 +7,7 @@ use crate::install;
 use crate::lean;
 use crate::lean_core;
 use crate::paths::{Home, find_program};
+use crate::releases;
 use crate::solc;
 
 /// The programs `ratsol setup` runs, and where each comes from.
@@ -38,7 +39,13 @@ pub fn run(home: &Home, lean_dir: Option<&Path>) -> Result<(), String> {
         }
         Some(dir) => checkout(dir)?,
     }
-    binary("solc", &home.solc(), solc::check, solc::download)?;
+    let solc = releases::latest();
+    binary(
+        &format!("solc {}", solc.version),
+        &home.solc(solc),
+        |path| solc::check(path, Some(solc)).map(|_| ()),
+        |path| solc::download(solc, path),
+    )?;
     binary("cvc5", &home.cvc5(), cvc5::check, cvc5::download)
 }
 
@@ -70,8 +77,8 @@ fn shell_quoted(text: &str) -> String {
 fn binary(
     name: &str,
     to: &Path,
-    check: fn(&Path) -> Result<(), String>,
-    fetch: fn(&Path) -> Result<(), String>,
+    check: impl Fn(&Path) -> Result<(), String>,
+    fetch: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     if check(to).is_ok() {
         println!("{name}: already installed at {}", to.display());

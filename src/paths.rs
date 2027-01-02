@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
-use crate::solc;
+use crate::releases::Release;
 
 /// The path in an environment variable's value. An empty one counts as unset.
 fn path_in(value: Option<OsString>) -> Option<PathBuf> {
@@ -41,9 +41,9 @@ impl Home {
         self.0.join("lean").join(env!("CARGO_PKG_VERSION"))
     }
 
-    /// The installed solc.
-    pub fn solc(&self) -> PathBuf {
-        self.0.join("solc").join(solc::VERSION).join("solc")
+    /// The installed solc of `release`.
+    pub fn solc(&self, release: &Release) -> PathBuf {
+        self.0.join("solc").join(&release.version).join("solc")
     }
 
     /// The installed cvc5.

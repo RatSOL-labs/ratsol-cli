@@ -7,11 +7,12 @@ use std::process::ExitCode;
 
 use crate::paths::{Home, find_program, variable};
 use crate::project::{self, Project, Target};
+use crate::releases::Release;
 use crate::report::Note;
 use crate::result::{Contract, ProjectResult, Status, VerifyResult};
 use crate::skipped::{Allowed, Kind, Skipped};
 use crate::sources::Declared;
-use crate::{cvc5, foundry, lean, lean_core, report, solc};
+use crate::{cvc5, foundry, lean, lean_core, releases, report, solc};
 
 #[derive(clap::Args)]
 pub struct VerifyArgs {
@@ -27,8 +28,9 @@ pub struct VerifyArgs {
     #[arg(long, requires = "source")]
     contract: Option<String>,
 
-    /// The solc 0.8.39 binary. Defaults to $RATSOL_SOLC, then to the one `ratsol setup` installed,
-    /// then to solc-select's copy of 0.8.39.
+    /// The solc binary: the official one of a release from 0.8.20 to 0.8.39, and of the one that
+    /// foundry.toml sets, if it sets one. Defaults to $RATSOL_SOLC, then to the one `ratsol setup`
+    /// installed, then to solc-select's copy.
     #[arg(long)]
     solc: Option<PathBuf>,
 
@@ -117,32 +119,47 @@ fn solver(args: &VerifyArgs, home: Option<&Home>) -> Result<Result<PathBuf, Stri
         .map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
-/// The pinned solc: `flag` (`--solc`), else `RATSOL_SOLC`, else the one installed in `home`, else
-/// solc-select's copy.
-pub fn pinned_solc(flag: Option<&Path>, home: Option<&Home>) -> Result<PathBuf, String> {
+/// A solc binary that was found and checked.
+pub struct Solc {
+    path: PathBuf,
+    release: &'static Release,
+}
+
+/// The solc to compile `project` with: `flag` (`--solc`), else `RATSOL_SOLC`, else the one installed in
+/// `home`, else solc-select's copy. It must be the release the project sets. If it sets none, one that
+/// is given may be any supported release, and the latest is looked for otherwise.
+pub fn find_solc(
+    flag: Option<&Path>,
+    home: Option<&Home>,
+    project: &Project,
+) -> Result<Solc, String> {
+    let settings = project.settings.as_ref().map_err(String::clone)?;
+    let release = settings.solc.unwrap_or_else(releases::latest);
     let path = solc::locate(
         flag,
         variable("RATSOL_SOLC"),
-        home.map(Home::solc),
+        home.map(|home| home.solc(release)),
         variable("HOME").as_deref(),
+        release,
     )?;
-    solc::check(&path)?;
-    Ok(path)
+    let release = solc::check(&path, settings.solc)?;
+    foundry::check_release(settings, release)?;
+    Ok(Solc { path, release })
 }
 
 /// What a verification runs, found and checked.
 struct Tools {
-    solc: PathBuf,
+    solc: Solc,
     /// The cvc5 to look for counterexamples with, or why there is none.
     cvc5: Result<PathBuf, String>,
     lean_dir: PathBuf,
 }
 
 impl Tools {
-    fn find(args: &VerifyArgs) -> Result<Tools, String> {
+    fn find(args: &VerifyArgs, project: &Project) -> Result<Tools, String> {
         let home = Home::from_env().ok();
         Ok(Tools {
-            solc: pinned_solc(args.solc.as_deref(), home.as_ref())?,
+            solc: find_solc(args.solc.as_deref(), home.as_ref(), project)?,
             cvc5: solver(args, home.as_ref())?,
             lean_dir: lean::locate(
                 args.lean_dir.as_deref(),
@@ -177,10 +194,10 @@ pub fn project_of(path: &Path) -> Result<(Project, PathBuf), String> {
     Ok((Project::none(&dir), source_name(path).into()))
 }
 
-/// Compiles `source`, named from the root of `project`, with `solc_path` and the project's settings,
+/// Compiles `source`, named from the root of `project`, with `solc` and the project's settings,
 /// and writes solc's output into `work`. Returns the output's path.
 pub fn compile(
-    solc_path: &Path,
+    solc: &Solc,
     project: &Project,
     source: &Path,
     work: &Path,
@@ -188,8 +205,13 @@ pub fn compile(
     let settings = project.settings.as_ref().map_err(String::clone)?;
     let content = std::fs::read_to_string(project.root.join(source))
         .map_err(|e| format!("cannot read {}: {e}", source.display()))?;
-    let input = solc::standard_json_input(&source.display().to_string(), &content, settings);
-    let output = solc::compile(solc_path, &input, &project.root, &settings.allowed)?;
+    let input = solc::standard_json_input(
+        &source.display().to_string(),
+        &content,
+        solc.release,
+        settings,
+    );
+    let output = solc::compile(&solc.path, &input, &project.root, &settings.allowed)?;
     let path = work.join("solc-output.json");
     std::fs::write(&path, output).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(path)
@@ -234,7 +256,7 @@ impl Outcome {
     }
 }
 
-/// Compiles the contract with the pinned solc, runs the Lean core on the output in the directory
+/// Compiles the contract, runs the Lean core on the output in the directory
 /// `work` and returns its result, or why it could not.
 fn run_in(args: &VerifyArgs, tools: &Tools, job: &Job, work: &Path) -> Result<Outcome, String> {
     let spec = std::fs::canonicalize(job.spec)
@@ -468,7 +490,7 @@ fn verify_source(args: &VerifyArgs, source: &Path) -> ExitCode {
                     source: &name,
                     spec: &path,
                 };
-                run(args, &Tools::find(args), &job)
+                run(args, &Tools::find(args, &project), &job)
             };
             (name, args.spec.clone().unwrap_or(by_convention), outcome)
         }
@@ -553,7 +575,7 @@ fn verify_project(args: &VerifyArgs, project: &Project, allowed: &Allowed) -> Re
              <CONTRACT>`"
         );
     }
-    let tools = Tools::find(args);
+    let tools = Tools::find(args, project);
     let mut statuses = Vec::new();
     let mut results = Vec::new();
     for target in &targets {
