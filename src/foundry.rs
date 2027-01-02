@@ -163,6 +163,8 @@ impl Profile {
 
     /// A warning for each setting that makes every result of `ratsol verify` an ERROR.
     pub fn warnings(&self) -> Vec<String> {
+        // what the other file sets is not known
+        let inherits = self.0.contains_key("extends");
         [
             self.check_followed().map_err(Refused::from),
             self.check_solc(),
@@ -171,6 +173,7 @@ impl Profile {
             self.optimizer().map(|_| ()).map_err(Refused::from),
         ]
         .into_iter()
+        .take(if inherits { 1 } else { usize::MAX })
         .filter_map(|check| Some(check.err()?.warning))
         .collect()
     }
@@ -256,6 +259,10 @@ impl Profile {
 pub fn completed(text: &str) -> Result<(String, Vec<String>), String> {
     let profile = Profile::read(text, None)?;
     let is_set = |key: &str| profile.0.contains_key(key);
+    if is_set("extends") {
+        // what is missing here may be set in the other file, and must not be changed
+        return Ok((text.to_string(), Vec::new()));
+    }
     let mut missing: Vec<(&str, toml_edit::Value)> = Vec::new();
     if !is_set("solc") && !is_set("solc_version") {
         missing.push(("solc_version", solc::VERSION.into()));
@@ -291,7 +298,12 @@ pub fn completed(text: &str) -> Result<(String, Vec<String>), String> {
         added.push(format!("{key} = {value}"));
         table.insert(key, Item::Value(value));
     }
-    Ok((file.to_string(), added))
+    let mut new = file.to_string();
+    // the lines are written with `\n`, whatever they ended with
+    if text.contains("\r\n") {
+        new = new.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    Ok((new, added))
 }
 
 /// Where the links in the library directory `dir` lead, those in a scope of npm's (`@name`)
@@ -424,7 +436,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            warnings("via_ir = true\nevm_version = \"cancun\"\nextends = \"a.toml\""),
+            warnings("extends = \"a.toml\""),
             [
                 "foundry.toml sets extends, which ratsol verify does not support; ratsol verify \
               gives ERROR until it is changed"
@@ -498,6 +510,23 @@ mod tests {
         assert_eq!(text, format!("{before}{ADDED}{after}"));
         assert_eq!(added.join("\n") + "\n", ADDED);
         assert_eq!(completed(&text), Ok((text, vec![])));
+    }
+
+    #[test]
+    fn keeps_the_line_endings() {
+        let before = "[profile.default]\r\nsrc = \"a\"\r\n\r\n[fmt]\r\nx = 1\r\n";
+        let (text, _) = completed(before).unwrap();
+        let added = ADDED.replace('\n', "\r\n");
+        assert_eq!(
+            text,
+            before.replace("\"a\"\r\n", &format!("\"a\"\r\n{added}"))
+        );
+    }
+
+    #[test]
+    fn adds_nothing_to_settings_from_another_file() {
+        let text = "[profile.default]\nextends = \"base.toml\"\n";
+        assert_eq!(completed(text), Ok((text.into(), vec![])));
     }
 
     #[test]
