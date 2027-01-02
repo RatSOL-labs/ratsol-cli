@@ -147,6 +147,13 @@ fn writes_the_example_to_a_new_directory() {
          exists   spec/Owner.spec\n\nNext: ratsol verify\n"
     );
     assert_eq!(files(dir.path()), written);
+    // also after a change to the specification
+    std::fs::write(
+        dir.path().join("a b/hello/spec/Owner.spec"),
+        "spec Owner {}",
+    )
+    .unwrap();
+    init(dir.path(), &["a b/hello", "--example"]);
 }
 
 #[test]
@@ -308,6 +315,11 @@ fn refuses_an_example_that_would_not_be_proved() {
             "is not one of them: add a [[contract]] entry",
         ),
         ("ratsol.toml", entry, ".envrc is not a .spec file"),
+        (
+            "spec/Owner.spec",
+            "spec Owner {}",
+            "spec/Owner.spec is there and is not the example's",
+        ),
     ] {
         let err = refused(dir(&[(file, text)]).path(), &["--example"]);
         assert!(err.contains(says), "{err}");

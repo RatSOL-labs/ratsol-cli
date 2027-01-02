@@ -183,6 +183,15 @@ fn check_example(project: &Project, source: &Path, spec: &Path) -> Result<(), St
             project::FILE
         ));
     }
+    // once both are written, either may be changed
+    if !project.root.join(source).exists()
+        && read_optional(&project.root.join(spec))?.is_some_and(|text| text != EXAMPLE_SPEC)
+    {
+        return Err(format!(
+            "{} is there and is not the example's specification: leave out --example",
+            spec.display()
+        ));
+    }
     let source = plain(source);
     match project
         .declared()?

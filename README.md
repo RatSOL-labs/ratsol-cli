@@ -211,7 +211,7 @@ Contracts in src/ without a specification:
 - **A setting that is there is never changed.** One that `ratsol verify` rejects, such as `via_ir = false`, gives a warning, and the exit code is still 0.
 - **`ratsol.toml`** is written with the directories of the contracts and the specifications, if there is none.
 - **`spec/`** is created, with a `.gitkeep` so that Git keeps it while it is empty.
-- **`--example`** also writes the contract `Owner` and its specification, which `ratsol verify` proves. If `src/Owner.sol` is there with another text, it is left alone and gets no specification. A project in which the example could not be proved is an error: another file declares a contract `Owner`, or `ratsol.toml` lists the contracts to verify without it.
+- **`--example`** also writes the contract `Owner` and its specification, which `ratsol verify` proves. If `src/Owner.sol` is there with another text, it is left alone and gets no specification. A project in which the example could not be proved is an error: another file declares a contract `Owner`, `spec/Owner.spec` is there with another text but `src/Owner.sol` is not, or `ratsol.toml` lists the contracts to verify without it.
 
 In a directory inside another project, it makes a project of its own and warns about it. It writes only inside the directory, does not run `git init` and installs no libraries.
 
